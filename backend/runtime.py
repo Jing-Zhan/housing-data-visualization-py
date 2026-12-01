@@ -45,12 +45,32 @@ def get_adapter(app: Flask) -> DataSourceAdapter:
 
 
 def get_rows(app: Flask, limit: Optional[int] = None, refresh: bool = False) -> List[Dict[str, Any]]:
-    """读取数据行，默认缓存一次，避免每次请求都重新生成。"""
+    """读取数据行，默认缓存一次，避免每次请求都重新生成。
+
+    数据来源由 ``DATA_READ_SOURCE`` 控制：
+    - ``mock``（默认）：适配器缓存，行为与之前一致，前端无感；
+    - ``db``：数据库优先，库不可用或为空时回退适配器（评审第三轮结构性问题修复）。
+    """
     cached = app.extensions.get(ROWS_KEY)
-    if cached is None or refresh:
-        cached = get_adapter(app).fetch(limit=limit)
-        app.extensions[ROWS_KEY] = cached
-    return cached if limit is None else cached[:limit]
+    if cached is not None and not refresh:
+        return cached if limit is None else cached[:limit]
+
+    if app.config.get("DATA_READ_SOURCE") == "db":
+        try:
+            from backend.repo.case_repo import CaseRepository
+
+            repo = CaseRepository(app.config["DB_CONFIG"])
+            if repo.ping():
+                rows = repo.list_cases(limit=limit or 5000)
+                if rows:
+                    app.extensions[ROWS_KEY] = rows
+                    return rows
+        except Exception:
+            app.logger.warning("读取数据库失败，回退到适配器数据")
+
+    rows = get_adapter(app).fetch(limit=limit)
+    app.extensions[ROWS_KEY] = rows
+    return rows
 
 
 def refresh_rows(app: Flask, limit: Optional[int] = None) -> List[Dict[str, Any]]:
