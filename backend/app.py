@@ -13,6 +13,7 @@ import os
 
 from flask import Flask, jsonify
 from flask_cors import CORS
+from werkzeug.exceptions import BadRequest
 
 from backend import __version__
 from backend.blueprints.ai import bp as ai_bp
@@ -54,6 +55,10 @@ def create_app(config_object=None) -> Flask:
                 },
             }
         )
+
+    @app.errorhandler(BadRequest)
+    def bad_request(error):
+        return jsonify({"code": 400, "message": error.description, "data": None}), 400
 
     @app.errorhandler(404)
     def not_found(_error):
