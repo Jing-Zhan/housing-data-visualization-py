@@ -1,190 +1,105 @@
 <template>
-  <main class="prediction-page">
-    <header class="page-heading">
-      <div>
-        <div class="eyebrow">HOUSING INTELLIGENCE / TEXT CLASSIFICATION</div>
-        <h2>房源智能预测</h2>
-        <p>输入二手房标题和描述，调用团队的模型接口预测户型或价格档位。</p>
-      </div>
-      <div class="model-state">
-        <i :class="modelReady ? 'online' : 'offline'"></i>
-        {{ modelReady ? '模型已就绪' : modelLoading ? '查询模型状态中' : '模型尚未就绪' }}
-      </div>
-    </header>
-    <section class="overview">
-      <article><span>模型状态</span><strong>{{ modelReady ? '可调用' : '待接入' }}</strong><small>{{ modelStatus }}</small></article>
-      <article><span>本次输入长度</span><strong>{{ content.trim().length }}</strong><small>字符</small></article>
-      <article><span>预测结果</span><strong>{{ prediction ? '已返回' : '暂无' }}</strong><small>仅展示后端真实响应</small></article>
-    </section>
-    <div class="content-grid">
-      <section class="panel">
-        <div class="panel-header"><h3>输入房源信息</h3><span>文字分类</span></div>
-        <label for="house-description">房源标题与描述</label>
-        <textarea id="house-description" v-model="content" maxlength="2000"
-          placeholder="例如：朝阳区，南北通透两室一厅，建筑面积89平方米，精装修，近地铁，满五唯一……"
-          :disabled="busy"></textarea>
-        <div class="input-bottom"><small>建议描述户型、区域、面积、装修、交通等信息</small><small>{{ content.length }}/2000</small></div>
-        <div class="actions">
-          <button class="primary" :disabled="busy || !content.trim()" @click="submitPredict">
-            {{ busy ? '正在请求…' : '开始预测' }}
-          </button>
-          <button class="secondary" :disabled="busy" @click="resetForm">清空</button>
-          <button class="secondary" :disabled="modelLoading" @click="checkModel">刷新模型状态</button>
-        </div>
-        <p class="explain">请求接口：<code>POST /api/ai/predict</code>，请求体字段为 <code>content</code>。模型计算由其他组员负责，本页只负责调用和展示。</p>
-      </section>
-      <section class="panel result-panel">
-        <div class="panel-header"><h3>预测结果</h3><span>接口响应</span></div>
-        <div v-if="busy" class="result-placeholder"><div class="spinner"></div><strong>正在请求后端</strong><p>等待模型服务返回结果</p></div>
-        <div v-else-if="notice" class="result-placeholder">
-          <span class="notice-icon">!</span>
-          <strong>{{ noticeTitle }}</strong>
-          <p>{{ notice }}</p>
-          <small v-if="serverCode">HTTP 状态码：{{ serverCode }}</small>
-        </div>
-        <div v-else-if="prediction" class="prediction-output">
-          <span class="hint">模型预测标签</span>
-          <strong class="prediction-label">{{ prediction.label }}</strong>
-          <div class="confidence">
-            <span>置信度</span><strong>{{ prediction.confidence === null ? '后端未提供' : Math.round(prediction.confidence * 100) + '%' }}</strong>
-          </div>
-          <div v-if="prediction.confidence !== null" class="progress">
-            <div :style="{ width: Math.round(prediction.confidence * 100) + '%' }"></div>
-          </div>
-          <p v-if="prediction.model" class="explain">模型：{{ prediction.model }}</p>
-          <p class="explain">仅显示接口返回内容，不代表房屋真实价格或估值建议。</p>
-        </div>
-        <div v-else class="result-placeholder">
-          <span class="empty-icon">⌂</span><strong>等待预测</strong>
-          <p>输入房源描述后点击“开始预测”。模型未接入时，会明确显示服务状态。</p>
-        </div>
-      </section>
+  <section class="prediction">
+    <div class="bi-pagehead"><div><h1>房源智能预测</h1>
+      <p>输入房源标题与描述，查看模型对户型或价格档位的分类结果</p></div>
+      <span class="bi-pill">{{modelReady?'模型已就绪':'模型待接入'}}</span>
     </div>
-  </main>
+    <div class="prediction-grid">
+      <div class="bi-panel form-panel">
+        <div class="panel-heading"><h2>房源描述</h2><span>文本分类</span></div>
+        <label for="desc">房源标题与描述</label>
+        <textarea id="desc" class="bi-field" v-model="content" :disabled="busy" maxlength="2000"
+          placeholder="例如：海淀区，建筑面积 89㎡，两室一厅，南北通透，精装修，近地铁……"></textarea>
+        <div class="assist"><span>建议包含区域、户型、面积、装修、交通等信息</span><span>{{content.length}} / 2000</span></div>
+        <div class="buttons">
+          <button class="bi-button primary" :disabled="busy||!content.trim()" @click="submit">
+            {{busy?'正在请求…':'开始预测'}}
+          </button>
+          <button class="bi-button" :disabled="busy" @click="clear">清空</button>
+        </div>
+        <div class="instruction">预测结果由团队模型服务返回。模型未接入时不会生成模拟标签或置信度。</div>
+      </div>
+
+      <div class="bi-panel result-panel">
+        <div class="panel-heading"><h2>预测结果</h2><button class="refresh" @click="checkModel">刷新模型状态</button></div>
+        <div class="model-banner"><span class="dot" :class="{on:modelReady}"></span>
+          <div><strong>{{modelReady?'模型服务可用':'模型尚未就绪'}}</strong>
+            <small>{{modelStatus}}</small></div>
+        </div>
+        <div v-if="busy" class="result-center"><span class="result-icon">◌</span><strong>正在请求预测接口</strong></div>
+        <div v-else-if="error" class="result-center"><span class="result-icon warning">!</span>
+          <strong>{{errorTitle}}</strong><p>{{error}}</p></div>
+        <div v-else-if="result" class="result-body">
+          <small>预测分类</small><strong>{{result.label}}</strong>
+          <div class="confidence"><span>置信度</span><b>{{result.confidence===null?'后端未提供':Math.round(result.confidence*100)+'%'}}</b></div>
+          <div class="track" v-if="result.confidence!==null"><div :style="{width:result.confidence*100+'%'}"></div></div>
+          <p>预测仅用于模型演示，不等同于实际成交价。</p>
+        </div>
+        <div v-else class="result-center"><span class="result-icon">⌂</span><strong>等待房源预测</strong>
+          <p>在左侧输入房源描述并点击开始预测</p></div>
+      </div>
+    </div>
+    <div class="footnote">接口：POST /api/ai/predict · 模型由李艺森负责，本页面只负责输入、调用和结果展示。</div>
+  </section>
 </template>
-
 <script>
-import axios from 'axios';
-
+import {getModelStatus,predictHousing} from '../api/housing';
 export default {
-  name: 'HousePrediction',
-  data() {
-    return {
-      content: '',
-      busy: false,
-      modelLoading: false,
-      modelReady: false,
-      modelStatus: '尚未检查',
-      prediction: null,
-      notice: '',
-      noticeTitle: '',
-      serverCode: null
-    };
-  },
-  mounted() { this.checkModel(); },
-  methods: {
-    resetForm() {
-      this.content = '';
-      this.prediction = null;
-      this.notice = '';
-      this.noticeTitle = '';
-      this.serverCode = null;
+  name:'HousePrediction',
+  data(){return {content:'',busy:false,modelReady:false,modelStatus:'正在检查服务状态',result:null,error:'',errorTitle:''};},
+  mounted(){this.checkModel();},
+  methods:{
+    clear(){this.content='';this.error='';this.errorTitle='';this.result=null;},
+    async checkModel(){
+      try{
+        const data=await getModelStatus();
+        const status=String(data.status||data.state||'未知');
+        this.modelReady=['ready','trained','available','online'].includes(status.toLowerCase());
+        this.modelStatus=status==='not_trained'?'模型尚未训练或接入':status;
+      }catch(e){this.modelReady=false;this.modelStatus=e.message;}
     },
-    async checkModel() {
-      this.modelLoading = true;
-      try {
-        const response = await axios.get('/api/ai/model', { timeout: 10000 });
-        const data = (response.data && response.data.data) || {};
-        this.modelStatus = data.status === 'not_trained' ? '尚未训练 / 接入模型' : (data.status || '状态未知');
-        this.modelReady = ['ready', 'trained', 'available', 'online'].includes(String(data.status || '').toLowerCase());
-      } catch (error) {
-        this.modelStatus = '接口不可用';
-        this.modelReady = false;
-      } finally {
-        this.modelLoading = false;
-      }
-    },
-    parsePrediction(responseData) {
-      const data = responseData && responseData.data;
-      if (!data || typeof data !== 'object') return null;
-      const rawLabel = data.label !== undefined ? data.label :
-        data.prediction !== undefined ? data.prediction : data.category;
-      if (rawLabel === undefined || rawLabel === null || String(rawLabel).trim() === '') return null;
-      const rawConfidence = data.confidence !== undefined ? data.confidence : data.probability;
-      let confidence = rawConfidence === undefined || rawConfidence === null ? null : Number(rawConfidence);
-      if (confidence !== null && !Number.isFinite(confidence)) confidence = null;
-      if (confidence !== null && confidence > 1 && confidence <= 100) confidence /= 100;
-      if (confidence !== null && (confidence < 0 || confidence > 1)) confidence = null;
-      return { label: String(rawLabel), confidence, model: data.model || data.modelVersion || '' };
-    },
-    async submitPredict() {
-      const value = this.content.trim();
-      if (!value || this.busy) return;
-      this.busy = true;
-      this.prediction = null;
-      this.notice = '';
-      this.serverCode = null;
-      try {
-        const response = await axios.post('/api/ai/predict', { content: value }, { timeout: 20000 });
-        const result = this.parsePrediction(response.data);
-        if (!result) {
-          this.noticeTitle = '接口已响应，但未返回预测标签';
-          this.notice = '需要和模型负责人确认返回字段（如 label、confidence）。';
-          return;
-        }
-        this.prediction = result;
-      } catch (error) {
-        this.serverCode = error.response ? error.response.status : null;
-        if (this.serverCode === 501) {
-          this.noticeTitle = '模型服务尚未接入';
-          this.notice = (error.response.data && error.response.data.message) || '后端预测接口已存在，但模型还没有实现。';
-        } else if (this.serverCode === 404) {
-          this.noticeTitle = '预测接口不存在';
-          this.notice = '请检查前端 /api 代理配置和后端 /api/ai/predict 路由。';
-        } else {
-          this.noticeTitle = '预测请求失败';
-          this.notice = (error.response && error.response.data && error.response.data.message) ||
-            error.message || '无法连接后端';
-        }
-      } finally {
-        this.busy = false;
-      }
+    async submit(){
+      if(this.busy||!this.content.trim())return;
+      this.busy=true;this.error='';this.errorTitle='';this.result=null;
+      try{
+        const data=await predictHousing(this.content.trim());
+        const label=data.label!==undefined?data.label:(data.prediction!==undefined?data.prediction:data.category);
+        if(label===undefined||label===null||label==='')throw new Error('接口未返回预测标签，请与模型负责人确认字段格式');
+        let confidence=data.confidence!==undefined?Number(data.confidence):data.probability!==undefined?Number(data.probability):null;
+        if(confidence!==null&&(!Number.isFinite(confidence)||confidence<0))confidence=null;
+        if(confidence!==null&&confidence>1&&confidence<=100)confidence/=100;
+        if(confidence!==null&&confidence>1)confidence=null;
+        this.result={label:String(label),confidence};
+      }catch(e){
+        this.errorTitle=e.status===501?'模型功能开发中':'预测请求失败';
+        this.error=e.message||'网络异常，请稍后重试';
+      }finally{this.busy=false;}
     }
   }
 };
 </script>
-
 <style scoped>
-.prediction-page{min-height:calc(100vh - 110px);padding:28px 40px 50px;color:#e5f0ff;font-family:"Microsoft YaHei",Arial,sans-serif}
-.page-heading{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:23px}
-.eyebrow{font-size:11px;letter-spacing:2.2px;color:#51d3d3;font-weight:bold}
-.page-heading h2{margin:8px 0;font-size:28px}.page-heading p{font-size:13px;color:#9db8d6;margin:0}
-.model-state{border:1px solid #375775;background:#0e2a49;border-radius:9px;padding:10px 14px;font-size:12px;white-space:nowrap}
-.model-state i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px}
-.model-state .offline{background:#dfa65a}.model-state .online{background:#46d5a2}
-.overview{display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin-bottom:20px}
-.overview article,.panel{background:linear-gradient(135deg,#102e50,#081c36);border:1px solid #294e70;border-radius:13px;box-shadow:0 12px 28px #02102133}
-.overview article{padding:17px 22px;display:flex;flex-direction:column;gap:6px}.overview span,.overview small{color:#93b1ce;font-size:12px}.overview strong{font-size:23px}
-.content-grid{display:grid;grid-template-columns:1.15fr 1fr;gap:18px}.panel{padding:24px;min-height:365px}
-.panel-header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #284968;padding-bottom:16px;margin-bottom:20px}
-.panel-header h3{font-size:17px;margin:0}.panel-header span{font-size:11px;color:#71bdc8}
-.panel label{display:block;font-size:13px;color:#bad1e7;margin-bottom:10px}
-textarea{width:100%;min-height:168px;resize:vertical;box-sizing:border-box;border:1px solid #3b5d7b;border-radius:9px;padding:15px;background:#0a2442;color:#f2f7ff;line-height:1.8;font:13px "Microsoft YaHei",sans-serif;outline:none}
-textarea:focus{border-color:#62c8d5}.input-bottom{display:flex;justify-content:space-between;gap:10px;margin-top:9px;color:#8caac6;font-size:11px}
-.actions{display:flex;flex-wrap:wrap;gap:10px;margin:23px 0}
-button{border-radius:8px;padding:10px 20px;border:1px solid #426584;cursor:pointer;font-size:13px}
-button.primary{background:#176e91;border-color:#39bdd0;color:white;font-weight:bold}
-button.secondary{background:#173552;color:#daeafa}button:disabled{opacity:.45;cursor:not-allowed}
-.explain{color:#8fa9c6;font-size:12px;line-height:1.8;word-break:break-word}
-code{color:#84d8e5}
-.result-placeholder{min-height:245px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:12px}
-.result-placeholder strong{font-size:19px}.result-placeholder p{font-size:13px;line-height:1.8;color:#9db6d0;max-width:315px;margin:0}
-.result-placeholder small{color:#6e92b5}.notice-icon,.empty-icon{height:65px;width:65px;border-radius:50%;display:grid;place-items:center;font-size:36px;color:#6ccdda;background:#123b58;border:1px solid #356883}
-.notice-icon{color:#f6bc77}.spinner{width:32px;height:32px;border:3px solid #30516b;border-top-color:#5fd2d7;border-radius:50%;animation:spin 1s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spinner{animation:none}}
-.prediction-output{display:flex;flex-direction:column;gap:14px}.hint,.confidence{color:#92aecb;font-size:13px}
-.prediction-label{font-size:31px;color:#67ded6;margin:16px 0}
-.confidence{display:flex;justify-content:space-between}.confidence strong{color:#e2f2ff}
-.progress{height:8px;border-radius:8px;background:#25445e;overflow:hidden}.progress div{height:100%;background:#4cc9c1}
-@media(max-width:900px){.content-grid{grid-template-columns:1fr}.prediction-page{padding:20px}.overview{grid-template-columns:1fr 1fr}}
+.prediction-grid{display:grid;grid-template-columns:1.05fr 1fr;gap:20px}
+.form-panel,.result-panel{padding:27px 30px;min-height:420px}
+.panel-heading{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #eef0f5;padding-bottom:19px;margin-bottom:24px}
+.panel-heading h2{font-size:19px;margin:0}
+.panel-heading span{color:#98a2b8;font-size:12px}
+.form-panel label{font-size:13px;color:#596680;display:block;margin-bottom:11px}
+textarea{width:100%;height:193px;resize:vertical;line-height:1.75;padding:14px 15px;display:block}
+.assist{display:flex;justify-content:space-between;gap:12px;color:#a1aabc;font-size:12px;margin-top:11px}
+.buttons{display:flex;gap:10px;margin:25px 0}
+.instruction,.footnote{color:#a0a9ba;font-size:12px;line-height:1.7}
+.footnote{margin-top:16px}
+.refresh{border:0;background:none;color:#7165dc;font-size:13px}
+.model-banner{display:flex;align-items:center;gap:10px;padding:12px 14px;background:#f8f9fd;border-radius:8px}
+.dot{height:9px;width:9px;border-radius:50%;background:#e9b260}.dot.on{background:#19bea2}
+.model-banner strong{display:block;font-size:13px;color:#505c77}.model-banner small{color:#9ca7ba;font-size:11px;display:block;margin-top:4px}
+.result-center{min-height:232px;display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;gap:12px}
+.result-icon{display:grid;place-items:center;width:63px;height:63px;background:#eeebfe;border-radius:18px;font-size:32px;color:#7165dc}
+.result-icon.warning{color:#c2804b;background:#fff3e9}
+.result-center strong{font-size:17px;color:#424b64}.result-center p,.result-body p{color:#a1abbd;font-size:12px;max-width:280px;line-height:1.75}
+.result-body{padding:36px 4px 0}.result-body small{font-size:12px;color:#9ca6b9}.result-body>strong{display:block;font-size:33px;color:#6e63cd;margin:10px 0 34px}
+.confidence{display:flex;justify-content:space-between;color:#69748d;font-size:13px}.confidence b{color:#5145af}
+.track{height:7px;border-radius:8px;background:#eeedf5;overflow:hidden;margin-top:12px}.track div{height:100%;background:#7668df;border-radius:8px}
+@media(max-width:920px){.prediction-grid{grid-template-columns:1fr}}
 </style>
