@@ -122,8 +122,17 @@ def refresh():
     except DataCollectionError as exc:
         return jsonify({"code": 500, "message": str(exc), "data": None}), 500
 
-    cached_rows = refresh_rows(app)
-    info["total"] = len(cached_rows)
+    refresh_rows(app)
+
+    # total 保持"本次抓取条数"语义，另加 dbTotal 表示库内总数（评审第三轮）
+    info["dbTotal"] = None
+    try:
+        repo = CaseRepository(app.config["DB_CONFIG"])
+        if repo.ping():
+            info["dbTotal"] = repo.count()
+    except Exception:
+        pass
+
     return jsonify({"code": 200, "message": "success", "data": info})
 
 
@@ -190,6 +199,8 @@ def import_file():
     if result.completeness is not None and result.completeness < 0.9:
         message += f"；字段完整率 {result.completeness:.0%} 低于 90%，请检查数据"
     source_repo.record_success("csv", delta=result.inserted, message=message)
+
+    refresh_rows(app)  # 落库后刷新缓存，让列表立即看到新数据
 
     return jsonify(
         {
@@ -304,6 +315,10 @@ def aggregate():
         return jsonify(
             {"code": 400, "message": "dimension 必须是 department/type/time", "data": None}
         ), 400
+    try:
+        limit = _parse_int("limit", 20, 1, 100)
+    except BadRequest as exc:
+        return jsonify({"code": 400, "message": exc.description, "data": None}), 400
     rows = get_rows(app)
     rows = filter_rows(
         rows,
@@ -312,9 +327,13 @@ def aggregate():
         gender=request.args.get("gender"),
         time=request.args.get("time"),
     )
-    items = aggregate_rows(rows, dimension)
+    items = aggregate_rows(rows, dimension)[:limit]
     return jsonify(
-        {"code": 200, "message": "success", "data": {"dimension": dimension, "items": items}}
+        {
+            "code": 200,
+            "message": "success",
+            "data": {"dimension": dimension, "limit": limit, "items": items},
+        }
     )
 
 
