@@ -10,24 +10,51 @@ from pathlib import Path
 import os
 from datetime import datetime
 
+import pymysql
 from flask import Blueprint, current_app, jsonify, request, send_file
+from werkzeug.exceptions import BadRequest
 
 from backend.adapters.csv_adapter import CsvAdapter
 from backend.adapters.registry import ADAPTERS
 from backend.repo.case_repo import CaseRepository
 from backend.repo.source_repo import SourceRepository
 from backend.runtime import get_adapter, get_profile, get_rows, refresh_rows
+from backend.services.data_service import aggregate_rows, filter_rows
 
 bp = Blueprint("data", __name__, url_prefix="/api/data")
+
+
+def _parse_int(name: str, default: int, minimum: int = 0, maximum: int = 100) -> int:
+    """读取整型查询参数，非法值抛 BadRequest（400）。"""
+    raw = request.args.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise BadRequest(f"{name} 必须是整数")
+    return max(minimum, min(value, maximum))
 
 
 @bp.get("/cases")
 def list_cases():
     app = current_app
     profile = get_profile(app)
-    limit = min(int(request.args.get("limit", 50)), 500)
-    offset = max(int(request.args.get("offset", 0)), 0)
+    try:
+        limit = _parse_int("limit", 50, 1, 500)
+        offset = _parse_int("offset", 0, 0, 100000)
+    except BadRequest as exc:
+        return jsonify({"code": 400, "message": exc.description, "data": None}), 400
     rows = get_rows(app)
+
+    # 条件筛选（FR-10/FR-11）：区域、户型、装修、挂牌日期前缀，均为可选参数
+    rows = filter_rows(
+        rows,
+        department=request.args.get("department"),
+        type=request.args.get("type"),
+        gender=request.args.get("gender"),
+        time=request.args.get("time"),
+    )
 
     return jsonify(
         {
@@ -268,21 +295,53 @@ def _setup_scheduler(state):
     start_scheduler(app, interval_seconds=app.config.get("SCHEDULER_INTERVAL", 30))
 
 
+@bp.get("/aggregate")
+def aggregate():
+    """按维度分组统计数量与均价（区域地图、筛选联动、报告生成的聚合数据源）。"""
+    app = current_app
+    dimension = request.args.get("dimension", "department")
+    if dimension not in ("department", "type", "time"):
+        return jsonify(
+            {"code": 400, "message": "dimension 必须是 department/type/time", "data": None}
+        ), 400
+    rows = get_rows(app)
+    rows = filter_rows(
+        rows,
+        department=request.args.get("department"),
+        type=request.args.get("type"),
+        gender=request.args.get("gender"),
+        time=request.args.get("time"),
+    )
+    items = aggregate_rows(rows, dimension)
+    return jsonify(
+        {"code": 200, "message": "success", "data": {"dimension": dimension, "items": items}}
+    )
+
+
 @bp.get("/versions")
 def list_versions():
-    """版本列表，按时间倒序（FR-07：版本列表可查到对应记录）。"""
+    """版本列表，按时间倒序分页（FR-07：版本列表可查到对应记录）。"""
+    try:
+        limit = _parse_int("limit", 20, 1, 100)
+        offset = _parse_int("offset", 0, 0, 100000)
+    except BadRequest as exc:
+        return jsonify({"code": 400, "message": exc.description, "data": None}), 400
     repo = CaseRepository(current_app.config["DB_CONFIG"])
     if not repo.ping():
         return jsonify({"code": 503, "message": "数据库不可用", "data": None}), 503
-    limit = min(int(request.args.get("limit", 20)), 100)
     try:
-        items = repo.list_versions(limit=limit)
+        items = repo.list_versions(limit=limit, offset=offset)
+        total = repo.count_versions()
     except Exception:
         return jsonify({"code": 503, "message": "数据库不可用", "data": None}), 503
     for item in items:
         item["created_at"] = str(item["created_at"])
     return jsonify(
-        {"code": 200, "message": "success", "data": {"total": len(items), "items": items}}
+        {
+            "code": 200,
+            "message": "success",
+            "data": {"total": total, "offset": offset, "limit": limit, "items": items},
+        }
     )
 
 
@@ -294,8 +353,11 @@ def restore_version(version_id):
         restored = repo.restore_version(version_id)
     except ValueError as exc:
         return jsonify({"code": 404, "message": str(exc), "data": None}), 404
-    except Exception as exc:  # noqa: BLE001
-        return jsonify({"code": 500, "message": f"回滚失败：{exc}", "data": None}), 500
+    except pymysql.err.OperationalError:
+        return jsonify({"code": 503, "message": "数据库不可用", "data": None}), 503
+    except Exception:  # noqa: BLE001
+        current_app.logger.exception("回滚失败")
+        return jsonify({"code": 500, "message": "回滚失败", "data": None}), 500
     return jsonify(
         {"code": 200, "message": "success", "data": {"versionId": version_id, "restored": restored}}
     )
