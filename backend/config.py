@@ -22,6 +22,8 @@ class Config:
     DOMAIN = os.getenv("DOMAIN", "house")
     DATA_SOURCE = os.getenv("DATA_SOURCE", "mock")
     MOCK_ROWS = int(os.getenv("MOCK_ROWS", "300"))
+    # 数据读取源：mock=适配器缓存（默认，前端无感）；db=数据库优先（空库回退适配器）
+    DATA_READ_SOURCE = os.getenv("DATA_READ_SOURCE", "mock")
 
     # 目录
     DOMAIN_DIR = BASE_DIR / "domain" / "profiles"

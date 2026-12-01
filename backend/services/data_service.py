@@ -79,8 +79,8 @@ def collect_once(app: Flask) -> Dict[str, Any]:
 def filter_rows(rows, department=None, type=None, gender=None, time=None):
     """按区域/户型/装修/挂牌日期过滤数据行（FR-10/FR-11）。
 
-    ``time`` 按前缀匹配（如 "03" 匹配 "03.15"），其余字段精确匹配；
-    参数为空时不过滤。返回新列表，不修改原数据。
+    ``time`` 按前缀匹配，约定传 ``MM``（如 "03"）或 ``MM.DD``（如 "03.15"）；
+    其余字段精确匹配；参数为空时不过滤。返回新列表，不修改原数据。
     """
     filters = {
         "department": department,
@@ -117,7 +117,7 @@ def aggregate_rows(rows, dimension):
     """按维度分组统计数量与均价（FR-12 区域地图、筛选联动、报告生成依赖）。
 
     ``dimension`` 取值 ``department``（区域）、``type``（户型）、``time``（月份，
-    取挂牌日期前两位）；返回按数量倒序的
+    取挂牌日期前两位；**仅用于同一年的月度分布**）；返回按数量倒序的
     ``[{name, count, avgHeight, avgWeight}]``，均价单位与领域配置一致（㎡ / 万）。
     """
     buckets = {}
