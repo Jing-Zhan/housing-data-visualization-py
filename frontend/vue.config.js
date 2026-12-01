@@ -1,13 +1,11 @@
+// 开发环境请求 /api/... 转发到 Flask，保留 /api 前缀。
 module.exports = {
-    devServer: {
-        proxy: {
-            '/api': {
-                target: 'http://localhost:5000', // 要代理到的目标服务器
-                changeOrigin: true,
-                pathRewrite: {
-                    '^/api': '', // 可选的路径重写规则
-                },
-            },
-        },
-    },
+  devServer: {
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:5000',
+        changeOrigin: true
+      }
+    }
+  }
 };
