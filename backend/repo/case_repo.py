@@ -250,14 +250,20 @@ class CaseRepository:
             completeness=self._completeness(all_rows),
         )
 
-    def list_versions(self, limit: int = 50) -> List[Dict[str, Any]]:
-        """按时间倒序返回版本记录。"""
+    def count_versions(self) -> int:
+        """版本记录总数。"""
+        with self._connect() as conn, conn.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) AS total FROM data_versions")
+            return int(cursor.fetchone()["total"])
+
+    def list_versions(self, limit: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
+        """按时间倒序分页返回版本记录。"""
         with self._connect() as conn, conn.cursor() as cursor:
             cursor.execute(
                 "SELECT id, name, version_code, operator, action, description, "
                 "created_at, total_records, delta_records "
-                "FROM data_versions ORDER BY id DESC LIMIT %s",
-                (limit,),
+                "FROM data_versions ORDER BY id DESC LIMIT %s OFFSET %s",
+                (limit, offset),
             )
             return list(cursor.fetchall())
 

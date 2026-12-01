@@ -12,6 +12,7 @@ from flask import Flask
 from backend.repo.case_repo import CaseRepository
 from backend.repo.source_repo import SourceRepository
 from backend.runtime import get_adapter
+from backend.services.kpi_service import _to_number
 
 
 class DataCollectionError(RuntimeError):
@@ -73,3 +74,82 @@ def collect_once(app: Flask) -> Dict[str, Any]:
         "invalid": result.invalid,
         "source": code,
     }
+
+
+def filter_rows(rows, department=None, type=None, gender=None, time=None):
+    """按区域/户型/装修/挂牌日期过滤数据行（FR-10/FR-11）。
+
+    ``time`` 按前缀匹配（如 "03" 匹配 "03.15"），其余字段精确匹配；
+    参数为空时不过滤。返回新列表，不修改原数据。
+    """
+    filters = {
+        "department": department,
+        "type": type,
+        "gender": gender,
+        "time": time,
+    }
+    active = {
+        key: str(value).strip()
+        for key, value in filters.items()
+        if value is not None and str(value).strip()
+    }
+    if not active:
+        return rows
+
+    result = []
+    for row in rows:
+        matched = True
+        for key, value in active.items():
+            cell = str(row.get(key) or "")
+            if key == "time":
+                if not cell.startswith(value):
+                    matched = False
+                    break
+            elif cell != value:
+                matched = False
+                break
+        if matched:
+            result.append(row)
+    return result
+
+
+def aggregate_rows(rows, dimension):
+    """按维度分组统计数量与均价（FR-12 区域地图、筛选联动、报告生成依赖）。
+
+    ``dimension`` 取值 ``department``（区域）、``type``（户型）、``time``（月份，
+    取挂牌日期前两位）；返回按数量倒序的
+    ``[{name, count, avgHeight, avgWeight}]``，均价单位与领域配置一致（㎡ / 万）。
+    """
+    buckets = {}
+    for row in rows:
+        if dimension == "time":
+            key = str(row.get("time") or "")[:2]
+        else:
+            key = str(row.get(dimension) or "")
+        if not key:
+            key = "未填写"
+        bucket = buckets.setdefault(
+            key, {"count": 0, "height_sum": 0.0, "height_n": 0, "weight_sum": 0.0, "weight_n": 0}
+        )
+        bucket["count"] += 1
+        height = _to_number(row.get("height"))
+        weight = _to_number(row.get("weight"))
+        if height is not None:
+            bucket["height_sum"] += height
+            bucket["height_n"] += 1
+        if weight is not None:
+            bucket["weight_sum"] += weight
+            bucket["weight_n"] += 1
+
+    items = []
+    for name, bucket in buckets.items():
+        items.append(
+            {
+                "name": name,
+                "count": bucket["count"],
+                "avgHeight": round(bucket["height_sum"] / bucket["height_n"], 1) if bucket["height_n"] else None,
+                "avgWeight": round(bucket["weight_sum"] / bucket["weight_n"], 1) if bucket["weight_n"] else None,
+            }
+        )
+    items.sort(key=lambda item: -item["count"])
+    return items
