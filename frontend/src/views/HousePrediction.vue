@@ -39,17 +39,28 @@
           <p>在左侧输入房源描述并点击开始预测</p></div>
       </div>
     </div>
+    <div class="bi-panel similar-panel">
+      <div class="panel-heading"><h2>相似房源检索</h2><span>POST /api/ai/similar</span></div>
+      <p class="instruction">使用上方房源描述发起真实检索请求；模型未接入时显示 501，不生成模拟房源。</p>
+      <label class="similar-label">返回数量 <select v-model.number="topK" class="bi-field"><option :value="3">3 条</option><option :value="5">5 条</option><option :value="10">10 条</option></select></label>
+      <div class="buttons"><button class="bi-button primary" :disabled="similarBusy||!content.trim()" @click="searchSimilar">{{similarBusy?'检索中…':'查找相似房源'}}</button></div>
+      <div class="status-note" v-if="similarError" role="status">{{similarError}}</div>
+      <div v-if="similarRows.length" class="similar-list"><div v-for="(item,i) in similarRows" :key="i" class="similar-item"><strong>{{item.title||item.content||item.docHospital||('相似房源 '+(i+1))}}</strong><small>{{item.department||''}} {{item.type||''}} {{item.weight===undefined?'':item.weight+' 万元'}} {{item.score===undefined?'':' · 相似度 '+item.score}}</small></div></div>
+      <p v-if="similarResponse&&!similarRows.length" class="instruction">接口已响应，但没有返回可展示的相似房源列表。请与模型负责人确认返回结构。</p>
+    </div>
     <div class="footnote">接口：POST /api/ai/predict · 模型由李艺森负责，本页面只负责输入、调用和结果展示。</div>
   </section>
 </template>
 <script>
 import {getModelStatus,predictHousing} from '../api/housing';
+import {getSimilar,apiError} from '../api/operations';
 export default {
   name:'HousePrediction',
-  data(){return {content:'',busy:false,modelReady:false,modelStatus:'正在检查服务状态',result:null,error:'',errorTitle:''};},
+  data(){return {content:'',busy:false,modelReady:false,modelStatus:'正在检查服务状态',result:null,error:'',errorTitle:'',topK:5,similarBusy:false,similarError:'',similarRows:[],similarResponse:false};},
   mounted(){this.checkModel();},
   methods:{
-    clear(){this.content='';this.error='';this.errorTitle='';this.result=null;},
+    clear(){this.content='';this.error='';this.errorTitle='';this.result=null;this.similarRows=[];this.similarError='';this.similarResponse=false;},
+    async searchSimilar(){if(!this.content.trim()||this.similarBusy)return;this.similarBusy=true;this.similarError='';this.similarRows=[];this.similarResponse=false;try{const d=await getSimilar(this.content.trim(),this.topK);const rows=Array.isArray(d)?d:(d.items||d.matches||d.similar||d.results||[]);if(!Array.isArray(rows))throw new Error('相似房源响应格式不正确');this.similarRows=rows;this.similarResponse=true;}catch(e){this.similarError=apiError(e);}finally{this.similarBusy=false;}},
     async checkModel(){
       try{
         const data=await getModelStatus();
@@ -101,5 +112,5 @@ textarea{width:100%;height:193px;resize:vertical;line-height:1.75;padding:14px 1
 .result-body{padding:36px 4px 0}.result-body small{font-size:12px;color:#9ca6b9}.result-body>strong{display:block;font-size:33px;color:#6e63cd;margin:10px 0 34px}
 .confidence{display:flex;justify-content:space-between;color:#69748d;font-size:13px}.confidence b{color:#5145af}
 .track{height:7px;border-radius:8px;background:#eeedf5;overflow:hidden;margin-top:12px}.track div{height:100%;background:#7668df;border-radius:8px}
-@media(max-width:920px){.prediction-grid{grid-template-columns:1fr}}
+.similar-panel{margin-top:20px;padding:25px 30px}.similar-label{display:flex;align-items:center;gap:12px;font-size:13px;margin-top:20px}.similar-label select{width:125px;height:36px}.similar-list{display:grid;gap:10px}.similar-item{border:1px solid #e9eaf4;border-radius:10px;padding:13px;background:#fbfbfe}.similar-item strong,.similar-item small{display:block}.similar-item small{color:#929bb0;margin-top:7px}@media(max-width:920px){.prediction-grid{grid-template-columns:1fr}}
 </style>
