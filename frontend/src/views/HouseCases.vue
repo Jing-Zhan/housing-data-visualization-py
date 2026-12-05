@@ -1,235 +1,174 @@
 <template>
-  <main class="house-cases">
-    <header class="page-intro">
-      <div>
-        <span class="eyebrow">HOUSING DATA / LISTINGS</span>
-        <h2>二手房房源明细</h2>
-        <p>通过 Flask 分页接口读取房源，可按区域、户型、装修及关键字筛选。</p>
-      </div>
-      <div class="source-status">
-        <span class="status-light" :class="{ bad: !!error }"></span>
-        {{ error ? '接口异常' : loading ? '正在读取' : '房源列表已加载' }}
-      </div>
-    </header>
+  <section class="houses">
+    <div class="bi-pagehead">
+      <div><h1>房源明细</h1><p>按区域、户型、装修和挂牌日期查找在售房源</p></div>
+      <span class="bi-pill">数据来自 Flask 房源接口</span>
+    </div>
 
-    <section class="summary">
-      <div class="metric"><span>当前数据集</span><strong>{{ formatCount(rows.length) }}</strong><small>已加载房源记录</small></div>
-      <div class="metric"><span>筛选后房源</span><strong>{{ formatCount(filteredRows.length) }}</strong><small>按当前条件计算</small></div>
-      <div class="metric"><span>平均总价</span><strong>{{ averagePrice }}</strong><small>万元 / 套</small></div>
-      <div class="metric"><span>平均面积</span><strong>{{ averageArea }}</strong><small>平方米 / 套</small></div>
-    </section>
+    <div class="filter-panel bi-panel">
+      <div class="panel-top"><h2>筛选房源</h2><button @click="clear" class="link-btn">清除筛选</button></div>
+      <div class="search-grid">
+        <label v-for="f in definitions" :key="f.key">
+          <span>{{f.title}}</span>
+          <select class="bi-field" v-model="filters[f.key]">
+            <option value="">全部{{f.title}}</option>
+            <option v-for="v in choices(f.key)" :key="v" :value="v">{{v}}</option>
+          </select>
+        </label>
+        <button @click="goFirst" class="bi-button primary">查询房源</button>
+      </div>
+      <p class="hint">筛选直接发送至后端，分页总数来自接口返回值。</p>
+    </div>
 
-    <section class="search-panel">
-      <div class="section-heading">
-        <div><h3>房源筛选</h3><small>筛选和分页不需要刷新网页</small></div>
-        <button class="btn ghost" @click="resetFilters">清空条件</button>
-      </div>
-      <div class="filters">
-        <label><span>区域</span>
-          <select v-model="filters.department"><option value="">全部区域</option><option v-for="v in choices('department')" :key="v" :value="v">{{ v }}</option></select>
-        </label>
-        <label><span>户型</span>
-          <select v-model="filters.type"><option value="">全部户型</option><option v-for="v in choices('type')" :key="v" :value="v">{{ v }}</option></select>
-        </label>
-        <label><span>装修</span>
-          <select v-model="filters.gender"><option value="">全部装修</option><option v-for="v in choices('gender')" :key="v" :value="v">{{ v }}</option></select>
-        </label>
-        <label><span>搜索小区 / 描述</span>
-          <input v-model.trim="filters.keyword" type="search" placeholder="例如：近地铁、阳光花园" />
-        </label>
-        <label><span>每页显示</span>
-          <select v-model.number="pageSize"><option :value="10">10 条</option><option :value="20">20 条</option><option :value="50">50 条</option></select>
-        </label>
-      </div>
-      <div class="filter-footer">
-        <span>正在查看：{{ activeFiltersText }}</span>
-        <button class="btn primary" :disabled="loading" @click="fetchAll">
-          {{ loading ? '正在读取…' : '刷新房源' }}
-        </button>
-      </div>
-    </section>
-
-    <section class="listing-panel">
-      <div class="section-heading">
-        <div><h3>房源列表</h3><small>第 {{ currentPage }} / {{ totalPages }} 页 · 共 {{ filteredRows.length }} 条匹配</small></div>
-        <small class="data-note">数据来源：Flask /api/data/cases</small>
-      </div>
-      <div v-if="error" class="notice error" role="alert">
-        房源获取失败：{{ error }}。请确认 Flask 已启动，且后端配置为 DATA_SOURCE=mock。
-      </div>
-      <div v-else-if="loading" class="notice">正在从后端读取房源，请稍候…</div>
-      <div v-else-if="!filteredRows.length" class="notice">没有匹配的房源。可以清空筛选条件再试。</div>
-      <div v-else class="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>#</th><th>区域 / 小区</th><th>户型 / 装修</th>
-              <th>面积</th><th>总价</th><th>房龄</th><th>挂牌日期</th><th>房源信息</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(item, i) in pagedRows" :key="item.detailUrl || (currentPage + '-' + i)">
-              <td class="muted">{{ (currentPage - 1) * pageSize + i + 1 }}</td>
-              <td><strong>{{ safe(item.department) }}</strong><span class="sub">{{ safe(item.docHospital) }}</span></td>
-              <td><strong>{{ safe(item.type) }}</strong><span class="sub">{{ safe(item.gender) }}</span></td>
-              <td>{{ numberWithUnit(item.height, '㎡') }}</td>
-              <td class="accent">{{ numberWithUnit(item.weight, '万') }}</td>
-              <td>{{ numberWithUnit(item.age, '年') }}</td>
-              <td>{{ safe(item.time) }}</td>
-              <td class="description">
-                <span :title="item.content || ''">{{ safe(item.content) }}</span>
-                <a v-if="isWebUrl(item.detailUrl)" :href="item.detailUrl" target="_blank" rel="noopener noreferrer">查看链接</a>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="pagination">
-        <span>第 {{ currentPage }} 页，共 {{ totalPages }} 页</span>
-        <div class="pager-actions">
-          <button class="btn ghost" :disabled="currentPage <= 1 || loading" @click="currentPage--">上一页</button>
-          <button class="btn ghost" :disabled="currentPage >= totalPages || loading" @click="currentPage++">下一页</button>
+    <div class="list-panel bi-panel">
+      <div class="list-top">
+        <div><h2>在售房源列表</h2><p>共 <strong>{{total.toLocaleString('zh-CN')}}</strong> 条匹配记录</p></div>
+        <div class="list-actions"><span>每页</span>
+          <select class="bi-field small" v-model.number="pageSize"><option :value="10">10</option><option :value="20">20</option><option :value="50">50</option></select>
+          <button class="bi-button" :disabled="loading" @click="load">刷新</button>
         </div>
       </div>
-    </section>
-    <p class="tip">说明：当前版通过后端 offset/limit 接口分批读取数据，再在浏览器内筛选和分页；适合课程 Mock 演示。正式大数据量与服务端筛选功能需要后端提供相应参数支持。</p>
-  </main>
+      <div v-if="error" class="message error" role="alert">{{error}}</div>
+      <div v-if="loading" class="message">正在查询房源…</div>
+      <div class="table-scroll" v-if="!loading && !error">
+        <table><thead><tr>
+          <th>区域 / 小区</th><th>户型</th><th>装修</th><th>面积</th><th>房龄</th><th>总价</th><th>挂牌日期</th><th>详情</th>
+        </tr></thead>
+        <tbody>
+          <tr v-for="(r,i) in rows" :key="(r.detailUrl||'row')+i">
+            <td><strong>{{r.department||'—'}}</strong><small>{{r.docHospital||'小区未填写'}}</small></td>
+            <td>{{r.type||'—'}}</td><td>{{r.gender||'—'}}</td>
+            <td>{{num(r.height,'㎡')}}</td><td>{{num(r.age,'年')}}</td>
+            <td class="price">{{num(r.weight,'万')}}</td><td>{{r.time||'—'}}</td>
+            <td><a v-if="safeUrl(r.detailUrl)" :href="r.detailUrl" target="_blank" rel="noopener noreferrer">查看</a><span v-else>—</span></td>
+          </tr>
+          <tr v-if="!rows.length"><td colspan="8" class="empty">没有符合筛选条件的房源</td></tr>
+        </tbody></table>
+      </div>
+      <div class="pager">
+        <span>第 {{page}} / {{pageCount}} 页</span>
+        <div class="pager-buttons">
+          <button class="bi-button" :disabled="page===1||loading" @click="page--">上一页</button>
+          <template v-for="(n,i) in pageNumbers">
+            <span v-if="n==='…'" :key="'dots'+i" class="page-dots">…</span>
+            <button v-else :key="'page'+n" type="button" class="bi-button page-number"
+              :class="{'is-current':page===n}" :aria-current="page===n?'page':null"
+              :disabled="loading" @click="page=n">{{n}}</button>
+          </template>
+          <button class="bi-button" :disabled="page>=pageCount||loading" @click="page++">下一页</button>
+        </div>
+      </div>
+    </div>
+    <div class="footnote">当前使用后端 offset/limit 分页和筛选；模拟数据只用于课程功能演示，不代表真实挂牌市场行情。</div>
+  </section>
 </template>
 
 <script>
-import { fetchHousingRows } from '../api/housing';
-
-const cleanNumber = value => {
-  if (value === null || value === undefined || String(value).trim() === '') return null;
-  const n = Number(String(value).replace(/[,㎡万]/g, ''));
-  return Number.isFinite(n) ? n : null;
-};
-
+import {getCases,houseNumber} from '../api/housing';
 export default {
-  name: 'HouseCases',
-  data() {
-    return {
-      rows: [],
-      loading: false,
-      error: '',
-      pageSize: 10,
-      currentPage: 1,
-      filters: { department: '', type: '', gender: '', keyword: '' }
-    };
-  },
-  computed: {
-    filteredRows() {
-      const f = this.filters;
-      return this.rows.filter(row => {
-        if (f.department && String(row.department || '') !== f.department) return false;
-        if (f.type && String(row.type || '') !== f.type) return false;
-        if (f.gender && String(row.gender || '') !== f.gender) return false;
-        const search = f.keyword.toLocaleLowerCase();
-        if (search) {
-          const haystack = [row.docHospital, row.content, row.department, row.type]
-            .map(v => String(v || '')).join(' ').toLocaleLowerCase();
-          if (!haystack.includes(search)) return false;
-        }
-        return true;
+  name:'HouseCases',
+  data(){return {
+    rows:[],total:0,page:1,pageSize:10,loading:false,error:'',
+    filterOptions:[],
+    filters:{department:'',type:'',gender:'',time:''},
+    definitions:[{key:'department',title:'区域'},{key:'type',title:'户型'},{key:'gender',title:'装修'},{key:'time',title:'挂牌日期'}],
+    sequence:0
+  };},
+  computed:{
+    pageCount(){return Math.max(1,Math.ceil(this.total/this.pageSize));},
+    pageNumbers(){
+      const total=this.pageCount,current=this.page;
+      if(total<=7)return Array.from({length:total},(_,i)=>i+1);
+      const keep=new Set([1,total,current-1,current,current+1].filter(n=>n>=1&&n<=total));
+      const values=[...keep].sort((a,b)=>a-b),out=[];
+      values.forEach((n,i)=>{
+        if(i&&n-values[i-1]>1){if(n-values[i-1]===2)out.push(n-1);else out.push('…');}
+        out.push(n);
       });
-    },
-    totalPages() { return Math.max(1, Math.ceil(this.filteredRows.length / this.pageSize)); },
-    pagedRows() {
-      const from = (this.currentPage - 1) * this.pageSize;
-      return this.filteredRows.slice(from, from + this.pageSize);
-    },
-    averagePrice() { return this.average('weight'); },
-    averageArea() { return this.average('height'); },
-    activeFiltersText() {
-      const tags = [
-        this.filters.department, this.filters.type,
-        this.filters.gender, this.filters.keyword && ('关键词：' + this.filters.keyword)
-      ].filter(Boolean);
-      return tags.length ? tags.join(' / ') : '全部房源';
+      return out;
     }
   },
-  watch: {
-    'filters.department'() { this.currentPage = 1; },
-    'filters.type'() { this.currentPage = 1; },
-    'filters.gender'() { this.currentPage = 1; },
-    'filters.keyword'() { this.currentPage = 1; },
-    pageSize() { this.currentPage = 1; }
+  watch:{
+    page(){this.load();},
+    pageSize(){this.goFirst();},
+    '$route.query':{handler(){this.readQuery();},deep:true}
   },
-  mounted() {
-    ['department', 'type', 'gender'].forEach(key => {
-      if (typeof this.$route.query[key] === 'string') {
-        this.filters[key] = this.$route.query[key];
-      }
-    });
-    this.fetchAll();
+  created(){
+    this.readQuery();
+    this.getOptions();
   },
-  methods: {
-    safe(value) { return value === null || value === undefined || value === '' ? '—' : value; },
-    formatCount(value) { return Number(value || 0).toLocaleString('zh-CN'); },
-    numberWithUnit(value, unit) { const n = cleanNumber(value); return n === null ? '—' : `${n} ${unit}`; },
-    isWebUrl(value) { return typeof value === 'string' && /^https?:\/\//i.test(value); },
-    average(key) {
-      const nums = this.filteredRows.map(r => cleanNumber(r[key])).filter(n => n !== null);
-      return nums.length ? (nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(1) : '—';
+  methods:{
+    readQuery(){
+      const next={};
+      Object.keys(this.filters).forEach(k=>{
+        const v=this.$route.query[k];next[k]=typeof v==='string'?v:'';
+      });
+      this.filters=next;this.page=1;this.load();
     },
-    choices(key) {
-      return [...new Set(this.rows.map(r => String(r[key] || '').trim()).filter(Boolean))]
-        .sort((a,b) => a.localeCompare(b,'zh-CN'));
+    async getOptions(){
+      try{const res=await getCases({offset:0,limit:200});this.filterOptions=res.items;}
+      catch(e){this.filterOptions=[];}
     },
-    resetFilters() {
-      this.filters = {department:'', type:'', gender:'', keyword:''};
-      this.currentPage = 1;
+    choices(key){
+      return [...new Set(this.filterOptions.map(r=>String(r[key]||'').trim())
+        .concat([this.filters[key]]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
     },
-    async fetchAll() {
-      if (this.loading) return;
-      this.loading = true;
-      this.error = '';
+    goFirst(){
+      if(this.page!==1)this.page=1;
+      else this.load();
+    },
+    clear(){
+      this.filters={department:'',type:'',gender:'',time:''};
+      this.$router.replace({path:'/houses',query:{}}).catch(()=>{});
+      this.goFirst();
+    },
+    async load(){
+      const id=++this.sequence;this.error='';this.loading=true;
       try {
-        this.rows = await fetchHousingRows();
-        this.currentPage = 1;
-      } catch (error) {
-        this.rows = [];
-        this.error = error.response && error.response.data && error.response.data.message
-          ? error.response.data.message : (error.message || '网络连接失败');
-      } finally {
-        this.loading = false;
-      }
-    }
+        const params={offset:(this.page-1)*this.pageSize,limit:this.pageSize};
+        Object.keys(this.filters).forEach(k=>{if(this.filters[k])params[k]=this.filters[k];});
+        const result=await getCases(params);
+        if(id!==this.sequence)return;
+        this.rows=result.items;this.total=result.total;
+        if(this.page>this.pageCount)this.page=this.pageCount;
+      }catch(e){
+        if(id!==this.sequence)return;
+        this.rows=[];this.total=0;this.error=e.message||'查询失败';
+      }finally{if(id===this.sequence)this.loading=false;}
+    },
+    num(v,unit){const n=houseNumber(v);return n===null?'—':`${n} ${unit}`;},
+    safeUrl(v){return typeof v==='string' && /^https?:\/\//i.test(v);}
   }
 };
 </script>
-
 <style scoped>
-.house-cases{min-height:calc(100vh - 100px);padding:26px 36px 45px;color:#e3efff;font-family:"Microsoft YaHei",Arial,sans-serif}
-.page-intro,.section-heading,.filter-footer,.pagination{display:flex;justify-content:space-between;align-items:center;gap:15px}
-.page-intro{margin-bottom:22px}.eyebrow{color:#54d8d1;font-size:11px;font-weight:700;letter-spacing:2.4px}
-h2{font-size:28px;margin:7px 0 6px;color:#f7fbff}h3{font-size:17px;margin:0 0 5px;color:#f4fbff}
-.page-intro p{color:#9ab1d2;font-size:13px;margin:0}.source-status{color:#aac5e0;font-size:12px;white-space:nowrap}
-.status-light{display:inline-block;width:8px;height:8px;border-radius:50%;background:#47d7a2;margin-right:6px;box-shadow:0 0 12px #47d7a2}
-.status-light.bad{background:#f08092;box-shadow:0 0 12px #f08092}
-.summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:20px}
-.metric,.search-panel,.listing-panel{border:1px solid rgba(93,153,201,.28);background:linear-gradient(145deg,rgba(16,43,76,.95),rgba(7,24,48,.94));box-shadow:0 10px 30px rgba(0,0,0,.1);border-radius:13px}
-.metric{padding:16px 20px;display:flex;flex-direction:column;gap:7px}.metric span{font-size:12px;color:#a5c4db}.metric strong{font-size:26px;color:#f7fbff}.metric small,.section-heading small{font-size:11px;color:#789ab9}
-.search-panel,.listing-panel{padding:20px;margin-bottom:20px}
-.section-heading{margin-bottom:17px}
-.filters{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}.filters label{display:flex;flex-direction:column;gap:7px;font-size:12px;color:#a9c8e1}
-.filters select,.filters input{min-width:0;width:100%;box-sizing:border-box;background:#09223e;color:#e8f6ff;border:1px solid #355977;border-radius:8px;padding:10px 11px;outline:none;font:inherit}
-.filters select:focus,.filters input:focus{border-color:#4dd1db}
-.filter-footer{margin-top:17px;color:#8dafcb;font-size:12px}
-.btn{border-radius:8px;padding:9px 16px;cursor:pointer;font-size:12px;font-weight:600;white-space:nowrap}
-.btn.primary{border:1px solid #50bcca;background:#176a88;color:#fff}.btn.ghost{border:1px solid #426581;background:rgba(28,60,94,.5);color:#d4e9ff}
-.btn:disabled{opacity:.4;cursor:not-allowed}
-.table-scroll{overflow-x:auto}.listing-panel table{width:100%;border-collapse:collapse;min-width:930px;text-align:left;font-size:12px}
-th{background:#102e4d;color:#a9c7e3;font-weight:600;padding:14px 11px;white-space:nowrap}
-td{padding:13px 11px;border-bottom:1px solid rgba(108,155,195,.14);color:#d0e2f7;white-space:nowrap}
-td strong{display:block;font-size:12px;color:#f1f7ff}td .sub{display:block;color:#819dbb;font-size:11px;margin-top:5px}
-td.muted{color:#8099b2}td.accent{color:#6bd5cd;font-weight:700}
-td.description{max-width:230px;white-space:normal}td.description span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}
-td.description a{color:#66badf;display:inline-block;margin-top:7px;font-size:11px}
-tbody tr:hover{background:rgba(60,116,167,.13)}
-.pagination{margin-top:17px;color:#96b1cc;font-size:12px}
-.pager-actions{display:flex;gap:8px}.notice{padding:30px 12px;text-align:center;color:#9dbad5;border:1px dashed #315372;border-radius:9px;font-size:13px}
-.notice.error{color:#ffc0c8;border-color:#a94e64}.tip{color:#7c98b5;font-size:11px;line-height:1.8}
-@media(max-width:1100px){.filters{grid-template-columns:repeat(3,minmax(0,1fr))}.summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:690px){.house-cases{padding:18px}.page-intro{align-items:flex-start;flex-direction:column}.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.summary{grid-template-columns:repeat(2,minmax(0,1fr))}.metric strong{font-size:21px}}
+.filter-panel,.list-panel{padding:22px 24px;margin-bottom:20px}
+.panel-top,.list-top{display:flex;justify-content:space-between;align-items:center;gap:15px;margin-bottom:20px}
+h2{font-size:19px;font-weight:700;margin:0}
+.link-btn{border:0;color:#7364da;background:none;font-size:13px}
+.search-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:12px;align-items:end}
+.search-grid label{display:flex;flex-direction:column;gap:8px;color:#7d87a0;font-size:12px;min-width:0}
+.search-grid select{width:100%;min-width:0}
+.hint{color:#a1a9bb;font-size:12px;margin:14px 0 0}
+.list-top{margin-bottom:16px}
+.list-top p{color:#9ba4b7;font-size:12px;margin:5px 0 0}.list-top p strong{color:#7165dc}
+.list-actions{display:flex;align-items:center;gap:9px;color:#8790a4;font-size:13px}
+.small{width:70px}.table-scroll{width:100%;overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px;min-width:835px}
+th{text-align:left;color:#929cb0;background:#f8f9fc;font-size:12px;font-weight:600}
+td,th{padding:12px 13px;border-bottom:1px solid #edf0f5;height:46px;white-space:nowrap}
+td{color:#59637d}td strong{display:block;color:#38415b;font-weight:650}td small{display:block;color:#9ca5b7;font-size:11px;margin-top:4px}
+tbody tr:nth-child(even) td{background:#fbfcfe}
+td.price{color:#7165dc;font-weight:750;font-variant-numeric:tabular-nums}
+td a{color:#7165dc;text-decoration:none}
+.pager{padding-top:18px;display:flex;justify-content:space-between;align-items:center;color:#8790a4;font-size:13px}
+.pager-buttons{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end}
+.page-number{min-width:36px;padding:9px 11px}
+.page-number.is-current{background:#7165dc;border-color:#7165dc;color:#fff;pointer-events:none}
+.page-dots{padding:0 3px;color:#8790a4}
+.empty,.message{text-align:center;padding:36px 12px;color:#9ca5b5}
+.message.error{color:#c36b78;background:#fff7f8;border-radius:8px}
+.footnote{color:#a0a9ba;font-size:12px}
+@media(max-width:1100px){.search-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.search-grid button{grid-column:span 2}}
+@media(max-width:600px){.list-top{align-items:flex-start;flex-direction:column}.filter-panel,.list-panel{padding:18px}.search-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
