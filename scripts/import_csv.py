@@ -28,8 +28,15 @@ def main() -> int:
 
     profile = DomainProfile.load(args.domain, Config.DOMAIN_DIR)
     adapter = CsvAdapter(profile, path=args.file)
-    rows = adapter.fetch(limit=args.limit)
+    try:
+        rows = adapter.fetch(limit=args.limit)
+    except Exception as exc:  # noqa: BLE001 - CLI 需要输出可读错误
+        print(f"解析失败：{exc}")
+        return 1
+
     print(f"解析完成：{len(rows)} 条")
+    for error in getattr(adapter, "errors", []):
+        print(f"校验提示：{error['message']}")
 
     repo = CaseRepository(Config.DB_CONFIG)
     if not repo.ping():

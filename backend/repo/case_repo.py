@@ -52,8 +52,9 @@ class CaseRepository:
         )
         return round(filled / total, 4)
 
-    # 数据质量规则（需求 7.4）：必填字段与数值范围兜底
-    REQUIRED_SLOTS = ("type", "content", "detailUrl")
+    # 历史成交数据没有原始标题描述，content 允许为空；
+    # 类型、区域和详情链接仍是入库必需的事实字段。
+    REQUIRED_SLOTS = ("type", "department", "detailUrl")
     RANGE_SLOTS = {
         "height": (10.0, 1000.0),    # 建筑面积（㎡），与需求 7.1 一致
         "weight": (10.0, 10000.0),   # 挂牌总价（万），与需求 7.1 一致
