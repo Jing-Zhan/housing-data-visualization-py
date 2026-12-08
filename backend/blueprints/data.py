@@ -111,11 +111,19 @@ def sources():
 @bp.post("/refresh")
 def refresh():
     """触发一次采集并落库：采集 → 入库（去重+版本快照）→ 更新数据源状态 → 刷新大屏缓存。"""
-    from backend.services.data_service import DataCollectionError, DatabaseUnavailable, collect_once
+    from backend.services.data_service import (
+        DatabaseUnavailable,
+        DataCollectionError,
+        DemoDataRejected,
+        collect_once,
+    )
 
     app = current_app
     try:
         info = collect_once(app)
+    except DemoDataRejected as exc:
+        # 业务规则拒绝，不是服务端故障：返回 409 让前端提示「换数据源」。
+        return jsonify({"code": 409, "message": str(exc), "data": None}), 409
     except DatabaseUnavailable as exc:
         return jsonify({"code": 503, "message": str(exc), "data": None}), 503
     except DataCollectionError as exc:
@@ -143,7 +151,9 @@ def export():
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer, fieldnames=profile.slots)
     writer.writeheader()
-    writer.writerows(rows)
+    # 读库模式下列表行会带 id 等额外字段，导出只写 13 个槽位，避免
+    # csv.DictWriter 因多余键抛 ValueError（见 docs/13 测试结论）。
+    writer.writerows({slot: row.get(slot) for slot in profile.slots} for row in rows)
     payload = io.BytesIO(buffer.getvalue().encode("utf-8-sig"))
     return send_file(
         payload,

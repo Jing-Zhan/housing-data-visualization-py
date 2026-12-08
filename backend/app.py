@@ -16,6 +16,7 @@ from flask_cors import CORS
 from werkzeug.exceptions import BadRequest
 
 from backend import __version__
+from backend.adapters.base import AdapterConfigError
 from backend.blueprints.ai import bp as ai_bp
 from backend.blueprints.dashboard import bp as dashboard_bp
 from backend.blueprints.data import bp as data_bp
@@ -65,6 +66,11 @@ def create_app(config_object=None) -> Flask:
         return jsonify(
             {"code": 501, "message": str(error) or "功能暂未实现", "data": None}
         ), 501
+
+    @app.errorhandler(AdapterConfigError)
+    def adapter_config_error(error):
+        """数据源配置问题（如 CSV_PATH 未填、文件不存在）按 400 处理。"""
+        return jsonify({"code": 400, "message": str(error), "data": None}), 400
 
     @app.errorhandler(404)
     def not_found(_error):
