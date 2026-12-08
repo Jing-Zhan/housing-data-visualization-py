@@ -212,6 +212,7 @@ def import_file():
                 "inserted": result.inserted,
                 "skipped": result.skipped,
                 "invalid": result.invalid,
+                "errors": getattr(adapter, "errors", [])[:50],
             },
         }
     )
