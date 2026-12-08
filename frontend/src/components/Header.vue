@@ -1,7 +1,7 @@
 <template>
   <div id="header" >
       <div id="header-left">
-          <h1>医疗疾病数据分析大屏可视化系统</h1>
+          <h1>城市二手房数据可视化分析平台</h1>
       </div>
       <div id="header-nav">
             <div  :class="['header-nav-item',activePath == item.path ? 'active' : '','cool-border']" @click="routerChange(item.path)" v-for="item in routerLink">
