@@ -60,6 +60,12 @@ def create_app(config_object=None) -> Flask:
     def bad_request(error):
         return jsonify({"code": 400, "message": error.description, "data": None}), 400
 
+    @app.errorhandler(NotImplementedError)
+    def not_implemented(error):
+        return jsonify(
+            {"code": 501, "message": str(error) or "功能暂未实现", "data": None}
+        ), 501
+
     @app.errorhandler(404)
     def not_found(_error):
         return jsonify({"code": 404, "message": "接口不存在", "data": None}), 404

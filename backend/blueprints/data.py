@@ -25,7 +25,7 @@ bp = Blueprint("data", __name__, url_prefix="/api/data")
 
 
 def _parse_int(name: str, default: int, minimum: int = 0, maximum: int = 100) -> int:
-    """读取整型查询参数，非法值抛 BadRequest（400）。"""
+    """读取整型查询参数，非法值或越界抛 BadRequest（400）。"""
     raw = request.args.get(name)
     if raw is None or raw == "":
         return default
@@ -33,7 +33,9 @@ def _parse_int(name: str, default: int, minimum: int = 0, maximum: int = 100) ->
         value = int(raw)
     except (TypeError, ValueError):
         raise BadRequest(f"{name} 必须是整数")
-    return max(minimum, min(value, maximum))
+    if value < minimum or value > maximum:
+        raise BadRequest(f"{name} 必须在 {minimum}~{maximum} 之间")
+    return value
 
 
 @bp.get("/cases")
