@@ -17,6 +17,7 @@ from backend.adapters.csv_adapter import CsvAdapter  # noqa: E402
 from backend.config import Config  # noqa: E402
 from backend.domain.profile import DomainProfile  # noqa: E402
 from backend.repo.case_repo import CaseRepository  # noqa: E402
+from backend.repo.source_repo import SourceRepository  # noqa: E402
 
 
 def main() -> int:
@@ -39,12 +40,29 @@ def main() -> int:
         print(f"校验提示：{error['message']}")
 
     repo = CaseRepository(Config.DB_CONFIG)
+    source_repo = SourceRepository(Config.DB_CONFIG)
     if not repo.ping():
         print("数据库连接失败，请检查 .env 中的 DB_* 配置")
         return 1
 
-    result = repo.insert_with_version(
-        rows, action="import", description=f"脚本导入 {args.file}"
+    source_repo.upsert_source(
+        "csv", "离线文件", source_type="file", description="CSV/Excel 脚本导入"
+    )
+    source_repo.record_run("csv", f"导入 {args.file}")
+
+    try:
+        result = repo.insert_with_version(
+            rows, action="import", description=f"脚本导入 {args.file}"
+        )
+    except Exception as exc:  # noqa: BLE001 - CLI 需要输出可读错误
+        source_repo.record_failure("csv", f"入库失败：{exc}")
+        print(f"入库失败：{exc}")
+        return 1
+
+    source_repo.record_success(
+        "csv",
+        delta=result.inserted,
+        message=f"导入 {len(rows)} 条，新增 {result.inserted}，跳过 {result.skipped}",
     )
     print(
         f"写入完成：新增 {result.inserted} 条，跳过重复 {result.skipped} 条，"

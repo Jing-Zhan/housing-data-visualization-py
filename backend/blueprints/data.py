@@ -25,7 +25,7 @@ bp = Blueprint("data", __name__, url_prefix="/api/data")
 
 
 def _parse_int(name: str, default: int, minimum: int = 0, maximum: int = 100) -> int:
-    """读取整型查询参数，非法值抛 BadRequest（400）。"""
+    """读取整型查询参数，非法值或越界抛 BadRequest（400）。"""
     raw = request.args.get(name)
     if raw is None or raw == "":
         return default
@@ -33,18 +33,17 @@ def _parse_int(name: str, default: int, minimum: int = 0, maximum: int = 100) ->
         value = int(raw)
     except (TypeError, ValueError):
         raise BadRequest(f"{name} 必须是整数")
-    return max(minimum, min(value, maximum))
+    if value < minimum or value > maximum:
+        raise BadRequest(f"{name} 必须在 {minimum}~{maximum} 之间")
+    return value
 
 
 @bp.get("/cases")
 def list_cases():
     app = current_app
     profile = get_profile(app)
-    try:
-        limit = _parse_int("limit", 50, 1, 500)
-        offset = _parse_int("offset", 0, 0, 100000)
-    except BadRequest as exc:
-        return jsonify({"code": 400, "message": exc.description, "data": None}), 400
+    limit = _parse_int("limit", 50, 1, 500)
+    offset = _parse_int("offset", 0, 0, 100000)
     rows = get_rows(app)
 
     # 条件筛选（FR-10/FR-11）：区域、户型、装修、挂牌日期前缀，均为可选参数
@@ -259,12 +258,16 @@ def data_health():
     latest = versions[0] if versions else None
     if latest:
         latest["created_at"] = str(latest["created_at"])
+    read_source = current_app.config.get("DATA_READ_SOURCE", "mock")
+    if read_source == "db" and cases_total == 0:
+        read_source = "mock"  # 空库回退适配器，实际生效的是 mock
     return jsonify(
         {
             "code": 200,
             "message": "success",
             "data": {
                 "db": "ok",
+                "readSource": read_source,
                 "cases_total": cases_total,
                 "versions_total": len(versions),
                 "latest_version": latest,
@@ -316,10 +319,7 @@ def aggregate():
         return jsonify(
             {"code": 400, "message": "dimension 必须是 department/type/time", "data": None}
         ), 400
-    try:
-        limit = _parse_int("limit", 20, 1, 100)
-    except BadRequest as exc:
-        return jsonify({"code": 400, "message": exc.description, "data": None}), 400
+    limit = _parse_int("limit", 20, 1, 100)
     rows = get_rows(app)
     rows = filter_rows(
         rows,
@@ -328,12 +328,17 @@ def aggregate():
         gender=request.args.get("gender"),
         time=request.args.get("time"),
     )
-    items = aggregate_rows(rows, dimension)[:limit]
+    groups = aggregate_rows(rows, dimension)
     return jsonify(
         {
             "code": 200,
             "message": "success",
-            "data": {"dimension": dimension, "limit": limit, "items": items},
+            "data": {
+                "dimension": dimension,
+                "limit": limit,
+                "total": len(groups),
+                "items": groups[:limit],
+            },
         }
     )
 
@@ -341,11 +346,8 @@ def aggregate():
 @bp.get("/versions")
 def list_versions():
     """版本列表，按时间倒序分页（FR-07：版本列表可查到对应记录）。"""
-    try:
-        limit = _parse_int("limit", 20, 1, 100)
-        offset = _parse_int("offset", 0, 0, 100000)
-    except BadRequest as exc:
-        return jsonify({"code": 400, "message": exc.description, "data": None}), 400
+    limit = _parse_int("limit", 20, 1, 100)
+    offset = _parse_int("offset", 0, 0, 100000)
     repo = CaseRepository(current_app.config["DB_CONFIG"])
     if not repo.ping():
         return jsonify({"code": 503, "message": "数据库不可用", "data": None}), 503

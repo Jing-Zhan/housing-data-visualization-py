@@ -157,7 +157,7 @@ def main() -> int:
         bad_rows = [
             make_row(10),
             make_row(11),
-            make_row(12, content=""),
+            make_row(12, department=""),
             make_row(13, height="5000"),
         ]
         result = repo.insert_many(bad_rows)

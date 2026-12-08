@@ -153,11 +153,18 @@ python websocket_chat.py   # 对话服务，端口 5001
 | 变量 | 说明 | 示例 |
 |---|---|---|
 | `DOMAIN` | 领域配置名，对应 `backend/domain/profiles/*.yaml` | `house` |
-| `DATA_SOURCE` | 数据源类型：`mock` / `csv` / `crawler` / `api` | `mock` |
+| `DATA_SOURCE` | 采集数据源类型：`mock` / `csv` / `crawler` / `api`（`api` 暂未实现，返回 501） | `mock` |
+| `DATA_READ_SOURCE` | 页面读取来源：`mock`（适配器缓存，默认）/ `db`（数据库优先，空库回退） | `mock` |
 | `MOCK_ROWS` | 演示数据条数 | `300` |
+| `CSV_PATH` | `DATA_SOURCE=csv` 时的数据文件路径 | `data/sample_house.csv` |
+| `CRAWLER_CITY` / `CRAWLER_PAGES` / `CRAWLER_LIMIT` / `CRAWLER_INTERVAL` | 链家采集参数（城市/页数/条数/页间隔秒） | `bj` / `1` / `30` / `5` |
+| `SCHEDULER_ENABLED` / `SCHEDULER_INTERVAL` | 定时采集开关与间隔（秒） | `false` / `30` |
 | `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | MySQL 连接信息 | `127.0.0.1` / `3306` |
 | `DEEPSEEK_API_KEY` | 对话服务密钥 | `sk-...` |
 | `FLASK_SECRET_KEY` | Flask 会话密钥 | 随机字符串 |
+
+> 注意：采集源（`DATA_SOURCE`）与读取源（`DATA_READ_SOURCE`）是两个独立开关。
+> 采集源为 `mock` 时 `/api/data/refresh` 会拒绝写入数据库（演示数据不入库）。
 
 ## 13 个字段槽位
 
