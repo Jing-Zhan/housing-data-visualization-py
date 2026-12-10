@@ -18,15 +18,29 @@ ROWS_KEY = "data_rows"
 def init_runtime(app: Flask) -> DomainProfile:
     """应用启动时加载领域配置与数据源适配器。"""
     profile = DomainProfile.load(app.config["DOMAIN"], app.config["DOMAIN_DIR"])
-    adapter = create_adapter(
-        profile,
-        app.config.get("DATA_SOURCE", "mock"),
-        rows=app.config.get("MOCK_ROWS", 300),
-    )
+    kind = app.config.get("DATA_SOURCE", "mock")
+    adapter = create_adapter(profile, kind, **_adapter_options(app, kind))
     app.extensions[PROFILE_KEY] = profile
     app.extensions[ADAPTER_KEY] = adapter
     app.extensions[ROWS_KEY] = None
     return profile
+
+
+def _adapter_options(app: Flask, kind: str) -> Dict[str, Any]:
+    """按数据源类型组装适配器参数（配置出口，见 docs/13 第 3.2 节）。"""
+    kind = (kind or "mock").lower()
+    if kind == "mock":
+        return {"rows": app.config.get("MOCK_ROWS", 300)}
+    if kind == "csv":
+        return {"path": app.config.get("CSV_PATH", "")}
+    if kind == "crawler":
+        return {
+            "city": app.config.get("CRAWLER_CITY", "bj"),
+            "pages": app.config.get("CRAWLER_PAGES", 1),
+            "limit": app.config.get("CRAWLER_LIMIT", 30),
+            "interval": app.config.get("CRAWLER_INTERVAL", 5),
+        }
+    return {}
 
 
 def get_profile(app: Flask) -> DomainProfile:

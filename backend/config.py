@@ -25,6 +25,13 @@ class Config:
     # 数据读取源：mock=适配器缓存（默认，前端无感）；db=数据库优先（空库回退适配器）
     DATA_READ_SOURCE = os.getenv("DATA_READ_SOURCE", "mock")
 
+    # 数据源适配器参数（DATA_SOURCE 的配置出口，见 docs/13 第 3.2 节）
+    CSV_PATH = os.getenv("CSV_PATH", "")
+    CRAWLER_CITY = os.getenv("CRAWLER_CITY", "bj")
+    CRAWLER_PAGES = int(os.getenv("CRAWLER_PAGES", "1"))
+    CRAWLER_LIMIT = int(os.getenv("CRAWLER_LIMIT", "30"))
+    CRAWLER_INTERVAL = int(os.getenv("CRAWLER_INTERVAL", "5"))
+
     # 目录
     DOMAIN_DIR = BASE_DIR / "domain" / "profiles"
     LEGACY_DIR = BASE_DIR / "legacy"
