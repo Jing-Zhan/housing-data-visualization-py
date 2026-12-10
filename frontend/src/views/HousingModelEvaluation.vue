@@ -1,14 +1,13 @@
 <template>
   <section class="page-shell">
-    <div class="bi-pagehead"><div><div class="eyebrow">MODEL LAB / 模型质量</div><h1>模型评估</h1><p class="page-subtitle">观察文本分类模型训练状态、准确率、F1 和混淆矩阵。</p></div><button class="ui-btn" @click="load" :disabled="loading">{{loading?'读取中…':'刷新指标'}}</button></div>
-    <div class="three-col"><article class="section-card" v-for="m in metrics" :key="m.key"><p class="kicker">{{m.label}}</p><strong class="metric-value">{{formatMetric(m.key)}}</strong><p class="mini-note">仅展示后端返回的真实评估指标</p></article></div>
+    <div class="three-col"><article class="section-card" v-for="m in metrics" :key="m.key"><p class="kicker">{{m.label}}</p><strong class="metric-value">{{formatMetric(m.key)}}</strong><button v-if="m.key==='accuracy'" class="ui-btn subtle-refresh metric-refresh" @click="load" :disabled="loading">{{loading?'读取中…':'↻ 刷新指标'}}</button></article></div>
     <div v-if="error" class="status-note error">{{error}}</div>
     <div class="two-col" style="margin-top:18px"><article class="section-card"><div class="card-heading"><h2>模型运行状态</h2><span class="chip" :class="ready?'mint':'gray'">{{ready?'已就绪':'待训练'}}</span></div>
-      <div class="status-box"><span class="status-icon">◎</span><h3>{{ready?'模型指标已连接':'模型尚未训练或接入'}}</h3><p>服务状态：{{status}}。训练和指标计算由李艺森负责；该页面只负责实时读取及展示。</p></div>
+      <div class="status-box"><span class="status-icon">◎</span><h3>{{ready?'模型运行正常':'模型暂未就绪'}}</h3><p>当前状态：{{status}}</p></div>
       <div v-if="labels.length"><p class="mini-note">分类标签</p><span class="chip" v-for="(label,i) in labels" :key="i" style="margin:4px">{{label}}</span></div>
-    </article><article class="section-card"><div class="card-heading"><h2>混淆矩阵</h2><span class="chip gray">后端评估数据</span></div>
+    </article><article class="section-card"><div class="card-heading"><h2>混淆矩阵</h2></div>
       <div v-if="matrix.length" class="table-wrapper"><table class="data-table"><thead><tr><th>真实 / 预测</th><th v-for="(row,i) in matrix" :key="i">{{labels[i]||i+1}}</th></tr></thead><tbody><tr v-for="(row,i) in matrix" :key="i"><th>{{labels[i]||i+1}}</th><td v-for="(val,j) in row" :key="j" :style="{background:matrixColor(val)}">{{val}}</td></tr></tbody></table></div>
-      <div v-else class="empty-illustration"><span class="empty-icon">▦</span><strong>暂无混淆矩阵</strong><p class="mini-note">模型训练完成并返回矩阵后，此处自动展示；不会绘制示例假结果。</p></div>
+      <div v-else class="empty-illustration"><span class="empty-icon">▦</span><strong>暂无混淆矩阵</strong></div>
     </article></div>
   </section>
 </template>
@@ -34,4 +33,19 @@ export default {
 </script>
 <style scoped>
 .status-box{min-height:275px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:10px}.status-icon{font-size:43px;color:#786adf;background:#f0eeff;padding:12px 21px;border-radius:20px}.status-box h3{color:#4f5973;font-size:17px;margin:9px 0 0}.status-box p{color:#949fb1;font-size:13px;max-width:380px;line-height:1.8}
+</style>
+
+<style>
+
+/* Compact action/status row after removing decorative page introductions. */
+.page-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.page-actions:empty { display: none; }
+
 </style>

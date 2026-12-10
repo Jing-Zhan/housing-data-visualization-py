@@ -1,9 +1,5 @@
 <template>
   <section class="prediction">
-    <div class="bi-pagehead"><div><h1>房源智能预测</h1>
-      <p>输入房源标题与描述，查看模型对户型或价格档位的分类结果</p></div>
-      <span class="bi-pill">{{modelReady?'模型已就绪':'模型待接入'}}</span>
-    </div>
     <div class="prediction-grid">
       <div class="bi-panel form-panel">
         <div class="panel-heading"><h2>房源描述</h2><span>文本分类</span></div>
@@ -113,4 +109,19 @@ textarea{width:100%;height:193px;resize:vertical;line-height:1.75;padding:14px 1
 .confidence{display:flex;justify-content:space-between;color:#69748d;font-size:13px}.confidence b{color:#5145af}
 .track{height:7px;border-radius:8px;background:#eeedf5;overflow:hidden;margin-top:12px}.track div{height:100%;background:#7668df;border-radius:8px}
 .similar-panel{margin-top:20px;padding:25px 30px}.similar-label{display:flex;align-items:center;gap:12px;font-size:13px;margin-top:20px}.similar-label select{width:125px;height:36px}.similar-list{display:grid;gap:10px}.similar-item{border:1px solid #e9eaf4;border-radius:10px;padding:13px;background:#fbfbfe}.similar-item strong,.similar-item small{display:block}.similar-item small{color:#929bb0;margin-top:7px}@media(max-width:920px){.prediction-grid{grid-template-columns:1fr}}
+</style>
+
+<style>
+
+/* Compact action/status row after removing decorative page introductions. */
+.page-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.page-actions:empty { display: none; }
+
 </style>

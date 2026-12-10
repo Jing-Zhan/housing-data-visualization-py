@@ -1,0 +1,91 @@
+/* Dark theme: scoped to the document root so light mode is unchanged.
+   Shared design tokens and explicit overrides cover legacy component-scoped colors. */
+html[data-theme="dark"]{color-scheme:dark;--dark-bg:#111827;--dark-panel:#1d273b;--dark-panel-alt:#253149;--dark-border:#35425b;--dark-ink:#e8edf9;--dark-sub:#b2bed5;--dark-muted:#8f9eb9;--dark-accent:#aea2ff;--dark-soft:#302b51;background:var(--dark-bg);color:var(--dark-ink)}
+html[data-theme="dark"] body,html[data-theme="dark"] #app{background:var(--dark-bg);color:var(--dark-ink)}
+html[data-theme="dark"] .bi-nav{background:#1b2436;border-bottom-color:var(--dark-border)}
+html[data-theme="dark"] .bi-brand,html[data-theme="dark"] .bi-nav .bi-brand strong{color:var(--dark-ink)}
+html[data-theme="dark"] .bi-brand small,html[data-theme="dark"] .bi-nav-right{color:var(--dark-muted)}
+html[data-theme="dark"] .bi-nav nav a{color:var(--dark-sub)}
+html[data-theme="dark"] .bi-nav nav a:hover,html[data-theme="dark"] .bi-nav nav a.router-link-exact-active{color:#beb4ff}
+html[data-theme="dark"] .bi-nav .theme-toggle{background:#302c4c;border-color:#514879;color:#d6ceff}
+html[data-theme="dark"] .bi-nav .theme-toggle:hover{background:#40375e}
+html[data-theme="dark"] .bi-panel,html[data-theme="dark"] .page-shell .section-card{background:var(--dark-panel);border-color:var(--dark-border);box-shadow:0 5px 20px #080d1738}
+html[data-theme="dark"] .bi-pagehead h1,html[data-theme="dark"] .section-heading h2,html[data-theme="dark"] .preview-head h2,html[data-theme="dark"] .page-shell .card-heading h2{color:var(--dark-ink)}
+html[data-theme="dark"] .bi-pagehead p,html[data-theme="dark"] .page-shell .page-subtitle,html[data-theme="dark"] .page-shell .kicker,html[data-theme="dark"] .page-shell .mini-note{color:var(--dark-muted)}
+html[data-theme="dark"] .bi-pill,html[data-theme="dark"] .page-shell .chip{background:var(--dark-soft);color:#cbc3ff}
+html[data-theme="dark"] .bi-button,html[data-theme="dark"] .page-shell .ui-btn{background:var(--dark-panel-alt);border-color:#47536e;color:var(--dark-ink)}
+html[data-theme="dark"] .bi-button:hover,html[data-theme="dark"] .page-shell .ui-btn:hover{background:#33405a}
+html[data-theme="dark"] .bi-button.primary,html[data-theme="dark"] .page-shell .ui-btn.primary{background:#7568dd;border-color:#7568dd;color:#fff}
+html[data-theme="dark"] .bi-field,html[data-theme="dark"] .page-shell .field-stack input,html[data-theme="dark"] .page-shell .field-stack select,html[data-theme="dark"] .page-shell .field-stack textarea,html[data-theme="dark"] .chat-compose textarea{background:#172134;border-color:#42506a;color:var(--dark-ink)}
+html[data-theme="dark"] input::placeholder,html[data-theme="dark"] textarea::placeholder{color:#8492aa}
+html[data-theme="dark"] select option{background:#1d273b;color:#e8edf9}
+html[data-theme="dark"] .page-shell .field-stack,html[data-theme="dark"] .dashboard .filter-body label,html[data-theme="dark"] .houses .search-grid label{color:var(--dark-sub)}
+html[data-theme="dark"] .page-shell .metric-value,html[data-theme="dark"] .page-shell .data-table td,html[data-theme="dark"] .page-shell .empty-illustration strong{color:var(--dark-ink)}
+html[data-theme="dark"] .page-shell .data-table th,html[data-theme="dark"] .dashboard th,html[data-theme="dark"] .houses th{background:#27334b;color:var(--dark-sub)}
+html[data-theme="dark"] .page-shell .data-table td,html[data-theme="dark"] .page-shell .data-table th,html[data-theme="dark"] .dashboard td,html[data-theme="dark"] .dashboard th,html[data-theme="dark"] .houses td,html[data-theme="dark"] .houses th{border-bottom-color:var(--dark-border)}
+html[data-theme="dark"] .page-shell .data-table tbody tr:nth-child(even) td,html[data-theme="dark"] .dashboard tr:nth-child(even) td,html[data-theme="dark"] .houses tbody tr:nth-child(even) td{background:#222d43}
+html[data-theme="dark"] .page-shell .status-note{background:#302b51;color:#c7bbff}
+html[data-theme="dark"] .page-shell .status-note.warn{background:#443321;color:#ffd49c}
+html[data-theme="dark"] .page-shell .status-note.error,html[data-theme="dark"] .houses .message.error{background:#482b39;color:#ffb9c6}
+html[data-theme="dark"] .page-shell .chip.mint{background:#143e3e;color:#77dbc8}
+html[data-theme="dark"] .page-shell .chip.gray{background:#30394c;color:#c0cee3}
+html[data-theme="dark"] .page-shell .empty-illustration .empty-icon,html[data-theme="dark"] .dashboard .state-mark{background:#342e57;color:#cbc2ff}
+html[data-theme="dark"] .page-shell .skeleton-block{background:linear-gradient(90deg,#273148,#35415a,#273148);background-size:220% 100%}
+/* Dashboard cards, preview table and focused ECharts labels. */
+html[data-theme="dark"] .dashboard .stat-top,html[data-theme="dark"] .dashboard .filter-heading small,html[data-theme="dark"] .dashboard .filter-body label,html[data-theme="dark"] .dashboard .data-progress,html[data-theme="dark"] .dashboard .section-heading p,html[data-theme="dark"] .dashboard .preview-head p,html[data-theme="dark"] .dashboard .section-hint,html[data-theme="dark"] .dashboard .chart-unit{color:var(--dark-muted)}
+html[data-theme="dark"] .dashboard .stat strong,html[data-theme="dark"] .dashboard .chart-title,html[data-theme="dark"] .dashboard .state-panel h2{color:var(--dark-ink)}
+html[data-theme="dark"] .dashboard .stat-glyph{background:#352e57;color:#c8baff}
+html[data-theme="dark"] .dashboard .stat small,html[data-theme="dark"] .dashboard .state-panel p,html[data-theme="dark"] .dashboard td{color:var(--dark-sub)}
+html[data-theme="dark"] .dashboard .data-progress{border-top-color:var(--dark-border)}
+html[data-theme="dark"] .dashboard .price,html[data-theme="dark"] .dashboard .text-btn{color:var(--dark-accent)}
+html[data-theme="dark"] .dashboard .chart-title:hover{color:#d3cbff}
+/* House list and pagination. */
+html[data-theme="dark"] .houses td,html[data-theme="dark"] .houses .pager,html[data-theme="dark"] .houses .list-actions{color:var(--dark-sub)}
+html[data-theme="dark"] .houses td strong{color:var(--dark-ink)}
+html[data-theme="dark"] .houses .page-number{background:var(--dark-panel-alt);border-color:var(--dark-border);color:var(--dark-ink)}
+html[data-theme="dark"] .houses .page-number.is-current{background:#7568dd;color:#fff}
+/* Data operations, prediction, chat, reports, regions, model and domain. */
+html[data-theme="dark"] .page-shell .source-line,html[data-theme="dark"] .page-shell .model-banner,html[data-theme="dark"] .page-shell .profile-title{background:var(--dark-panel-alt);color:var(--dark-sub)}
+html[data-theme="dark"] .page-shell .source-line strong,html[data-theme="dark"] .page-shell .model-banner strong,html[data-theme="dark"] .page-shell .profile-title strong{color:var(--dark-ink)}
+html[data-theme="dark"] .page-shell .import-stats div{background:#302c4e;color:var(--dark-sub)}
+html[data-theme="dark"] .page-shell .import-stats strong{color:var(--dark-accent)}
+html[data-theme="dark"] .page-shell .similar-item,html[data-theme="dark"] .page-shell .template-tile,html[data-theme="dark"] .page-shell .domain-card{background:var(--dark-panel-alt);border-color:var(--dark-border);color:var(--dark-ink)}
+html[data-theme="dark"] .page-shell .template-tile.chosen,html[data-theme="dark"] .page-shell .domain-card.active{background:#342e56;border-color:#897be8}
+html[data-theme="dark"] .page-shell .template-tile small,html[data-theme="dark"] .page-shell .domain-card small{color:var(--dark-muted)}
+html[data-theme="dark"] .page-shell .template-art,html[data-theme="dark"] .page-shell .domain-glyph,html[data-theme="dark"] .page-shell .result-icon,html[data-theme="dark"] .page-shell .status-icon{background:#3b335d;color:#c6b9ff}
+html[data-theme="dark"] .page-shell .result-center strong,html[data-theme="dark"] .page-shell .status-box h3,html[data-theme="dark"] .page-shell .rank-line strong,html[data-theme="dark"] .page-shell .outline-head,html[data-theme="dark"] .page-shell .report-sheet h3{color:var(--dark-ink)}
+html[data-theme="dark"] .page-shell .rank-track,html[data-theme="dark"] .page-shell .track{background:#3b455b}
+html[data-theme="dark"] .page-shell .rank-name{color:var(--dark-sub)}
+html[data-theme="dark"] .page-shell .report-sheet{background:#212c40;border-color:#46536d;box-shadow:0 16px 35px #090d1950}
+html[data-theme="dark"] .page-shell .outline{border-bottom-color:var(--dark-border)}
+html[data-theme="dark"] .page-shell .chat-bubble{background:#2a354b;color:var(--dark-ink)}
+html[data-theme="dark"] .page-shell .chat-bubble.user{background:#37315d}
+html[data-theme="dark"] .page-shell .suggestion{background:var(--dark-panel-alt);border-color:var(--dark-border);color:var(--dark-sub)}
+html[data-theme="dark"] .page-shell .chat-compose{border-color:var(--dark-border)}
+html[data-theme="dark"] .page-shell .tool-line{border-bottom-color:var(--dark-border)}
+html[data-theme="dark"] .page-shell .tool-line strong{color:var(--dark-ink)}
+html[data-theme="dark"] .page-shell .tool-glyph{background:#383153;color:#c6b9ff}
+/* Element UI popups render directly under body rather than within a page. */
+html[data-theme="dark"] .el-message-box,html[data-theme="dark"] .el-dialog,html[data-theme="dark"] .el-popper,html[data-theme="dark"] .el-select-dropdown{background:#253149;border-color:#47536d;color:var(--dark-ink)}
+html[data-theme="dark"] .el-message-box__title,html[data-theme="dark"] .el-message-box__content,html[data-theme="dark"] .el-dialog__title,html[data-theme="dark"] .el-select-dropdown__item{color:var(--dark-ink)}
+html[data-theme="dark"] .el-select-dropdown__item.hover,html[data-theme="dark"] .el-select-dropdown__item:hover{background:#344159}
+html[data-theme="dark"] .el-input__inner,html[data-theme="dark"] .el-textarea__inner{background:#172134;border-color:#42506a;color:var(--dark-ink)}
+html[data-theme="dark"] ::selection{background:#6556b9;color:#fff}
+
+/* Beijing district map page: keep chart canvas and sidebar readable in dark mode. */
+html[data-theme="dark"] .region-page .map-panel{background:linear-gradient(135deg,#1c2a40,#222b46);border-color:#35425b}
+html[data-theme="dark"] .region-page .selected-details{background:#302b4d;border-color:#50486d}
+html[data-theme="dark"] .region-page .selected-details h3,html[data-theme="dark"] .region-page .region-top{color:#c6baff}
+html[data-theme="dark"] .region-page .detail-line{border-bottom-color:#50486d;color:#b2bed5}
+html[data-theme="dark"] .region-page .detail-line strong,html[data-theme="dark"] .region-page .rank-head{color:#e8edf9}
+html[data-theme="dark"] .region-page .rank-line:hover,html[data-theme="dark"] .region-page .rank-line.active{background:#373159}
+html[data-theme="dark"] .region-page .rank-name,html[data-theme="dark"] .region-page .rank-line strong,html[data-theme="dark"] .region-page .map-loading strong{color:#e2e7f8}
+html[data-theme="dark"] .region-page .rank-track{background:#414c63}
+html[data-theme="dark"] .region-page .map-footnote,html[data-theme="dark"] .region-page .region-note{color:#9eacc6}
+/* Detail route and the compact backend-driven AI suggestion chips. */
+html[data-theme="dark"] .detail-page .hero-copy h2,html[data-theme="dark"] .detail-page .detail-stats strong,html[data-theme="dark"] .detail-page .detail-subheading,html[data-theme="dark"] .detail-page .state-card h2{color:#e8edf9}
+html[data-theme="dark"] .detail-page .detail-fields dd,html[data-theme="dark"] .detail-page .description{color:#bfcae0}
+html[data-theme="dark"] .detail-page .detail-fields div{border-color:#35425b}
+html[data-theme="dark"] .detail-page .tags span,html[data-theme="dark"] .chat-page .tool-chip{background:#3a3158;color:#d0c4ff}
+html[data-theme="dark"] .page-shell .selected-file{background:#302b51;border-color:#514879;color:#cbbfff}
+html[data-theme="dark"] .page-shell .file-remove{color:#cec2ff}
