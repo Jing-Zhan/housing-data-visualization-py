@@ -5,8 +5,8 @@
         <div class="insight-head">
           <strong>{{online ? '北京挂牌板块分布' : '北京区域房源分布'}}</strong>
           <div class="metric-switch" role="group" aria-label="地图指标">
-            <button :class="{active:mapMetric==='count'}" @click="mapMetric='count';refreshMap()">数量</button>
-            <button :class="{active:mapMetric==='price'}" @click="mapMetric='price';refreshMap()">均价</button>
+            <button :class="{active:mapMetric==='count'}" @click="mapMetric='count'">数量</button>
+            <button :class="{active:mapMetric==='price'}" @click="mapMetric='price'">均价</button>
           </div>
           <button type="button" class="mini-link map-reset" :disabled="!mapReady" @click="resetView">复位</button>
         </div>
@@ -38,7 +38,7 @@
             <p v-if="!rankedRegions.length" class="empty-mini">暂无区域记录</p>
           </div>
         </div>
-        <p v-if="online" class="map-coverage">当前筛选中，{{mappedCount}} / {{selectedSampleCount}} 套可匹配行政区；其余房源见板块排行。</p>
+        <p v-if="online" class="map-coverage">当前筛选中，{{mappedCount}} / {{selectedSampleCount}} 套可匹配行政区。已匹配的板块与行政区联动；无法确认归属的板块仅在排行显示。</p>
       </article>
       <article class="insight-card area-insight">
         <div class="insight-head compact-head">
@@ -164,7 +164,7 @@
 import * as echarts from 'echarts';
 import { houseNumber } from '../api/housing';
 import { buildDistributionBins, buildPriceBinsFD, matchesDistributionBin, rowsWithoutDimension, numericExtent, priceRangeDrift, distributionSelectionRange, distributionRangesOverlap, DISTRIBUTION_BUCKET_COUNT, listingYear, listingMonth, listingDay, matchesHousing, selectedValues, hasSelection, isMultiKey } from '../utils/housingFilters';
-import { BEIJING_MAP_NAME, loadBeijingMap, normalizeDistrict, readMapView, resetMapView } from '../utils/beijingMap';
+import { BEIJING_MAP_NAME, loadBeijingMap, listingDistrict, normalizeDistrict, readMapView, resetMapView } from '../utils/beijingMap';
 
 const MAP_NAME = BEIJING_MAP_NAME;
 const norm = normalizeDistrict;
@@ -224,18 +224,44 @@ export default {
         return {...r,avgPrice:r.n?r.sum/r.n:0};
       });
     },
+    districtNames() {
+      return new Set((this.mapGeo?.features || []).map(feature=>norm(feature.properties.name || feature.properties.fullname)));
+    },
+    districtMembers() {
+      const members=new Map();
+      this.mapRows.forEach(row=>{
+        const district=this.districtFor(row.department);
+        if (!this.districtNames.has(district)) return;
+        if (!members.has(district)) members.set(district,new Set());
+        members.get(district).add(row.department);
+      });
+      return members;
+    },
+    mapGroups() {
+      const groups=new Map();
+      const rows=this.online && this.selectedRegions.size ? this.rowsFor() : this.mapRows;
+      rows.forEach(row=>{
+        const district=this.districtFor(row.department);
+        if (!this.districtNames.has(district)) return;
+        const record=groups.get(district) || {count:0,sum:0,n:0};
+        record.count++;
+        const price=houseNumber(row.weight);
+        if (price!==null) {record.sum+=price;record.n++;}
+        groups.set(district,record);
+      });
+      return groups;
+    },
     mappedCount() {
-      if (!this.mapGeo) return 0;
-      const districts = new Set(this.mapGeo.features.map(feature=>norm(feature.properties.name || feature.properties.fullname)));
-      return this.rowsFor().filter(row=>districts.has(norm(row.department))).length;
+      return this.rowsFor().filter(row=>this.districtNames.has(this.districtFor(row.department))).length;
     },
     ageUnknownCount() { return this.rowsFor('ageBucket').filter(row=>houseNumber(row.age)===null).length; },
+    selectedRegions() { return new Set(selectedValues(this.filters,'department').map(norm)); },
     rankedRegions() {
       const regions=this.regionGroups.map(r=>({...r,value:this.mapMetric==='count'?r.count:r.avgPrice}));
       if(this.focusMode.department && hasSelection(this.filters,'department'))
         return this.focusValues(regions,'department');
-      // The selected district is highlighted in place, never moved to first.
-      return regions.sort((a,b)=>b.count-a.count || a.name.localeCompare(b.name,'zh-CN'));
+      return regions.sort((a,b)=>Number(this.selectedRegions.has(b.name))-Number(this.selectedRegions.has(a.name))
+        || b.value-a.value || a.name.localeCompare(b.name,'zh-CN'));
     },
     maxRank() { return Math.max(1, ...this.rankedRegions.map((r) => r.value)); },
     layoutRanks() { return this.categoryCounts('type', row=>row.type); },
@@ -397,7 +423,7 @@ export default {
       const bounds=bin.min!==undefined ? [bin.min,bin.max] : distributionSelectionRange(bin.name);
       return distributionRangesOverlap(chosen,bounds);
     },
-    isActiveCategory(key,name){return selectedValues(this.filters,key).includes(name);},
+    isActiveCategory(key,name){return key==='department'?this.selectedRegions.has(norm(name)):selectedValues(this.filters,key).includes(name);},
     isDimmed(key,name){
       if(!hasSelection(this.filters,key))return false;
       if(name==='其他' && this.focusMode[key])return false;
@@ -446,7 +472,23 @@ export default {
     },
     hasSelection,
     clearCategory(key){selectedValues(this.filters,key).forEach(value=>this.toggleFilter(key,value));},
+    districtFor(name) { return this.online ? listingDistrict(name) : norm(name); },
+    toggleDistrict(name) {
+      if (!this.online) {this.toggleFilter('department',norm(name));return;}
+      const members=[...(this.districtMembers.get(norm(name)) || [])];
+      if (!members.length) return;
+      const active=selectedValues(this.filters,'department');
+      const next=members.every(value=>active.includes(value))
+        ? active.filter(value=>!members.includes(value))
+        : [...new Set([...active,...members])];
+      this.$emit('select-departments',next);
+    },
     toggleFilter(key, value) {
+      if (key==='department') {
+        const active=selectedValues(this.filters,key).find(name=>norm(name)===norm(value));
+        const available=this.rows.find(row=>norm(row.department)===norm(value));
+        value=active || available?.department || value;
+      }
       this.$emit('toggle-filter', { key, value });
     },
     clearActiveExtraFilter() {
@@ -682,23 +724,35 @@ export default {
       if (!this._mapChart) {
         this._mapChart = echarts.init(this.$refs.map, null, { devicePixelRatio: Math.min((window.devicePixelRatio || 1) * 1.5, 3) });
         this.observeChartSurface(this.$refs.map);
-        this._mapChart.on('click', (p) => { if (p.name && (!this.online || this.regionGroups.some(r=>r.name===norm(p.name) && r.count))) this.toggleFilter('department', norm(p.name)); });
+        this._mapChart.on('click', p=>{if(p.name)this.toggleDistrict(p.name);});
       }
       const dark = document.documentElement.getAttribute('data-theme') === 'dark';
       const ink = dark ? '#cfc9e8' : '#4d4b67';
-      const regionMap = new Map(this.regionGroups.map((r) => [r.name, r]));
-      const data = this.mapGeo.features.map((f) => {
-        const n = f.properties && f.properties.name;
-        const record = regionMap.get(norm(n));
-        return {
-          name: n,
-          value: record && record.count ? (this.mapMetric === 'count' ? record.count : record.avgPrice) : null,
-          itemStyle: this.isActiveCategory('department',norm(n)) ? { borderColor: '#E6B5D0', borderWidth: 3,opacity:1 } : (hasSelection(this.filters,'department') && record ? {opacity:.3} : undefined)
-        };
+      const regionMap = this.mapGroups;
+      const data = this.mapGeo.features.map(feature=>{
+        const name = feature.properties.name || feature.properties.fullname;
+        const record = regionMap.get(norm(name));
+        const value = this.mapMetric==='count' ? record?.count : (record?.n ? record.sum/record.n : null);
+        return {name, value:value || null};
       });
-      const values = data.filter((r) => r.value !== null).map((r) => r.value);
-      const max = Math.max(1, ...values);
-      const min = values.length ? Math.min(...values) : 0;
+      const max = Math.max(1,...data.map(item=>item.value || 0));
+      const neutral = dark ? '#38364c' : '#e8e7ec';
+      const low = dark ? '#464363' : '#ece9f9';
+      const high = dark ? '#c3b6ff' : '#6656bd';
+      const hasSelection = this.selectedRegions.size > 0;
+      data.forEach(item=>{
+        const active=this.online
+          ? [...this.selectedRegions].some(value=>this.districtFor(value)===norm(item.name))
+          : this.selectedRegions.has(norm(item.name));
+        item.itemStyle={
+          areaColor: active ? (dark ? '#b7a9ff' : '#8271dc')
+            : item.value ? (item.value/max>.66 ? high : item.value/max>.33 ? '#8b80db' : low) : neutral,
+          borderColor: active ? '#e6b5d0' : (dark ? '#6b647b' : '#fff'),
+          borderWidth: active ? 3 : 1,
+          opacity: active || !hasSelection ? 1 : .55
+        };
+        item.label={color:active ? '#1b1531' : ink};
+      });
       const view = readMapView(this._mapChart);
       this._mapChart.setOption({
         ...this.motion(),
@@ -712,21 +766,8 @@ export default {
           formatter: (p) => {
             const r = regionMap.get(norm(p.name));
             if (this.online && !r?.count) return `${p.name}<br/>当前样本暂无可归入该区的记录`;
-            return `${p.name}<br/>房源数量：${r ? r.count : 0} 套<br/>平均挂牌总价：${r && r.n ? r.avgPrice.toFixed(1) + ' 万元' : '—'}`;
+            return `${p.name}<br/>房源数量：${r ? r.count : 0} 套<br/>平均挂牌总价：${r && r.n ? (r.sum/r.n).toFixed(1) + ' 万元' : '—'}`;
           }
-        },
-        visualMap: {
-          min,
-          max: Math.max(max, min + 0.01),
-          left: 5,
-          bottom: 0,
-          show: values.length > 0,
-          calculable: false,
-          itemHeight: 66,
-          itemWidth: 10,
-          text: ['高', '低'],
-          textStyle: { color: ink, fontSize: 10 },
-          inRange: { color: dark ? ['#464363', '#8b80db', '#c3b6ff'] : ['#ece9f9', '#b0a3e9', '#6656bd'] }
         },
         series: [{
           type: 'map',

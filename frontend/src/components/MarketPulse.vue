@@ -1,0 +1,161 @@
+<template>
+  <section class="market-pulse bi-panel" :class="{'market-online':view==='online'}" aria-label="市场追踪">
+    <header class="market-heading">
+      <h2>市场追踪</h2>
+      <div class="market-switch" role="group" aria-label="市场追踪数据">
+        <button type="button" class="bi-button" :aria-pressed="view==='online'" @click="view='online'">新发现挂牌</button>
+        <button type="button" class="bi-button" :aria-pressed="view==='history'" @click="view='history'">历史成交走势</button>
+      </div>
+    </header>
+
+    <template v-if="view==='online'">
+      <div v-if="activity" class="market-metrics">
+        <span>今日首次发现 <strong>{{activity.today}} 套</strong></span>
+        <span>样本挂牌单价中位数 <strong>{{money(activity.unitPrice)}} 元/㎡</strong></span>
+        <span v-if="newSinceOpen" class="new-count" role="status">本次打开后新增 <strong>{{newSinceOpen}} 套</strong></span>
+        <span v-if="activity.startedAt">追踪起点 <strong>{{activity.startedAt.slice(0,10)}}</strong></span>
+      </div>
+      <label class="market-select">统计粒度
+        <select v-model="period"><option value="daily">按日</option><option value="monthly">按月</option></select>
+      </label>
+      <p class="market-note">首次发现时间来自本站采集记录。首批包含当时已挂牌的房源。</p>
+    </template>
+    <template v-else>
+      <label v-if="history" class="market-select">成交区域
+        <select v-model="district"><option v-for="option in districts" :key="option" :value="option">{{option}}</option></select>
+      </label>
+      <p class="market-note">北京链家历史成交样本 · 按成交月统计 · 单价按成交总价除以面积计算
+        <a v-if="history" :href="history.sourcePage" target="_blank" rel="noopener noreferrer">数据来源</a>
+      </p>
+    </template>
+
+    <div v-show="series.length" ref="chart" class="market-chart" role="img"
+      :aria-label="view==='history'?'历史月度成交套数与单价中位数':'首次发现挂牌套数'"></div>
+    <p v-if="!series.length" class="market-note" role="status">{{view==='history' ? (historyError || '正在加载历史走势…') : '暂无成功采集记录。'}}</p>
+
+    <div v-if="view==='online' && activity && activity.recent.length" class="recent-list">
+      <h3>最近首次发现</h3>
+      <ul class="market-list">
+        <li v-for="item in activity.recent" :key="item.url">
+          <div>
+            <a v-if="item.url.startsWith('https://bj.lianjia.com/ershoufang/')" :href="item.url" target="_blank" rel="noopener noreferrer">{{item.title}}</a>
+            <span v-else>{{item.title}}</span>
+            <small>{{item.department || '板块未公开'}} · {{item.area || '—'}} ㎡</small>
+          </div>
+          <strong>{{money(item.price)}} 万元</strong>
+          <time :datetime="item.firstSeen">{{item.firstSeen.replace('T',' ').slice(0,16)}}</time>
+        </li>
+      </ul>
+    </div>
+  </section>
+</template>
+
+<script>
+import * as echarts from 'echarts';
+import {getHistoricalTrend} from '../api/housing';
+
+export default {
+  props:{activity:{type:Object,default:null}},
+  data(){return {view:'online', period:'daily', district:'全市样本', history:null, historyError:'', baselineCount:null};},
+  computed:{
+    newSinceOpen(){return this.activity && this.baselineCount!==null ? Math.max(0,(this.activity.discoveredCount || 0)-this.baselineCount) : 0;},
+    districts(){
+      return this.history ? ['全市样本',...Object.keys(this.history.series).filter(name=>name!=='全市样本')] : [];
+    },
+    series(){
+      if(this.view==='online') return this.activity?.[this.period] || [];
+      if(!this.history) return [];
+      const selected=this.history.series[this.district] || [];
+      if(this.district==='全市样本') return selected;
+      const byMonth=new Map(selected.map(item=>[item.period,item]));
+      return this.history.series['全市样本'].map(({period})=>byMonth.get(period) || {period,count:null,unitPrice:null});
+    }
+  },
+  watch:{
+    activity:{immediate:true,handler(value){if(value && this.baselineCount===null)this.baselineCount=value.discoveredCount || 0;}},
+    series:'queueChart',
+    view(){
+      if(this.view==='history' && !this.history) this.loadHistory();
+    }
+  },
+  mounted(){
+    this.queueChart();
+    this._observer=new ResizeObserver(()=>{if(this._chart && this.series.length)this._chart.resize();});
+    this._observer.observe(this.$refs.chart);
+    window.addEventListener('housing-theme-change',this.queueChart);
+  },
+  beforeDestroy(){
+    window.removeEventListener('housing-theme-change',this.queueChart);
+    this._observer?.disconnect();
+    this._chart?.dispose();
+  },
+  methods:{
+    money(value){
+      return value===null || value===undefined || value==='' ? '—' : Number(value).toLocaleString('zh-CN');
+    },
+    async loadHistory(){
+      this.historyError='';
+      try { this.history=await getHistoricalTrend(); }
+      catch(error){this.historyError=error.message;}
+    },
+    queueChart(){this.$nextTick(this.renderChart);},
+    renderChart(){
+      if(this._isDestroyed || !this.series.length || !this.$refs.chart) return;
+      if(!this._chart) this._chart=echarts.init(this.$refs.chart);
+      const historical=this.view==='history';
+      const dark=document.documentElement.getAttribute('data-theme')==='dark';
+      const ink=dark?'#d4cde8':'#514b67';
+      const axisLabel={color:ink};
+      const volume=historical?'成交样本（套）':'首次发现（套）';
+      const periods=this.series.map(item=>item.period);
+      const zoom=periods.length>16;
+      const chartKey=historical ? this.view : this.period;
+      const changes=this._chartView!==chartKey;
+      this._chartView=chartKey;
+      this._chart.setOption({
+        animation:!window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        animationDurationUpdate:220,
+        legend:{top:4,textStyle:{color:ink}},
+        grid:{top:48,bottom:zoom?54:20,left:14,right:14,containLabel:true},
+        tooltip:{trigger:'axis',renderMode:'richText'},
+        xAxis:{type:'category',data:periods,axisLabel:{...axisLabel,hideOverlap:true}},
+        yAxis:[{type:'value',name:'套',minInterval:1,axisLabel,nameTextStyle:{color:ink}},
+          ...(historical?[{type:'value',name:'元/㎡',axisLabel,nameTextStyle:{color:ink},splitLine:{show:false}}]:[])],
+        dataZoom:zoom?[{type:'slider',bottom:5,height:20,textStyle:{color:ink}},{type:'inside',zoomOnMouseWheel:false}]:[],
+        series:[
+          {type:'bar',name:volume,data:this.series.map(item=>item.count),barMaxWidth:36,itemStyle:{color:'#9180db'}},
+          ...(historical?[{type:'line',yAxisIndex:1,name:'成交单价中位数',data:this.series.map(item=>item.unitPrice),showSymbol:false,itemStyle:{color:dark?'#f4b794':'#a94932'}}]:[])
+        ]
+      },{notMerge:changes,replaceMerge:['dataZoom']});
+      this._chart.resize();
+    }
+  }
+};
+</script>
+
+<style scoped>
+.market-pulse {margin:0 0 16px;padding:18px 20px;}
+.market-heading,.market-switch,.market-metrics {display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.market-heading {justify-content:space-between;}
+.market-heading h2 {margin:0;font-size:19px;}
+.market-switch button[aria-pressed="true"] {background:#6656bd;color:#fff;border-color:#6656bd;}
+.market-note {font-size:13px;color:var(--shell-muted);margin:10px 0;}
+.market-note a,.market-list a {color:var(--shell-link,inherit);text-decoration:underline;}
+.market-metrics {gap:14px 24px;margin-top:14px;color:var(--shell-muted);font-size:13px;}
+.market-metrics strong {color:var(--shell-text);margin-left:4px;}
+.market-select {display:inline-flex;gap:8px;align-items:center;margin-top:12px;font-size:13px;}
+.market-select select {background:var(--shell-inset);color:var(--shell-text);border:1px solid var(--shell-line);border-radius:6px;padding:6px;}
+.market-chart {height:275px;min-width:0;}
+.recent-list h3 {margin:6px 0;font-size:14px;}
+.recent-list {min-width:0;}
+.new-count {display:inline-block;color:var(--shell-text);font-weight:600;}
+.market-list {max-height:238px;overflow:auto;list-style:none;padding:0;margin:8px 0 0;}
+.market-list li {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:9px 0;border-top:1px solid var(--shell-line);}
+.market-list small {display:block;color:var(--shell-muted);margin-top:4px;}
+.market-list time {font-size:12px;color:var(--shell-muted);}
+@media(min-width:1000px){
+  .market-online {display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:0 22px;}
+  .market-online > :not(.market-chart):not(.recent-list) {grid-column:1/-1;}
+}
+@media(max-width:620px){.market-list li{grid-template-columns:minmax(0,1fr) auto;}.market-list time{grid-column:1/-1;}}
+</style>

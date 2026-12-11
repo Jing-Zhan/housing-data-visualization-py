@@ -116,6 +116,19 @@ class CaseRepository:
             cursor.execute(sql, (limit, offset))
             return list(cursor.fetchall())
 
+    def listing_first_seen(self) -> dict[str, datetime]:
+        """First time a link appeared in a successful crawler snapshot."""
+        sql = (
+            "SELECT first_seen.detailUrl, v.created_at AS first_seen FROM ("
+            "SELECT s.detailUrl, MIN(s.version_id) AS version_id FROM cases_snapshot s "
+            "WHERE s.detailUrl LIKE %s GROUP BY s.detailUrl"
+            ") AS first_seen JOIN data_versions v ON v.id = first_seen.version_id "
+            "WHERE v.action = %s AND v.description = %s"
+        )
+        with self._connect() as conn, conn.cursor() as cursor:
+            cursor.execute(sql, ("https://%/ershoufang/%", "refresh", "crawler 采集入库"))
+            return {row["detailUrl"]: row["first_seen"] for row in cursor.fetchall()}
+
     # ------------------------------------------------------------------ 写入
     def insert_many(self, rows: Iterable[Dict[str, Any]]) -> InsertResult:
         """批量插入房源：数据质量校验 → ``detailUrl`` 去重 → 单事务写入，出错整批回滚。

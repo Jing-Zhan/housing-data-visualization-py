@@ -82,6 +82,7 @@
       <span>当前筛选没有匹配房源，已加载 {{total}} 条记录。</span>
       <button type="button" class="bi-button" @click="resetFilters">清除全部筛选</button>
     </div>
+    <MarketPulse v-if="source && source.recordKind==='online_listings'" :activity="activity" />
     <div v-if="error" class="alert bi-panel" role="alert">{{ error }}。请检查 Flask 是否运行以及 /api 代理配置。</div>
     <div v-if="loading && !rows.length && !error" class="state-panel bi-panel" role="status">
       <div class="state-mark loading-mark">◌</div><h2>正在读取房源数据</h2>
@@ -92,7 +93,7 @@
     <div v-else-if="!error" class="analysis-stage">
       <div class="analysis-behind" :class="{'is-covered':previewOpen}" :aria-hidden="previewOpen ? 'true' : 'false'">
         <HousingInsightBoard :historical="historical" :online="source && source.recordKind === 'online_listings'" :rows="rows" :filters="filters" :complete="complete" :price-bin-definitions="priceBinDefinitions" :brush-ranges="brushRanges"
-          @toggle-filter="toggleFilter" @clear-analysis-filters="clearAnalysisFilters" />
+          @toggle-filter="toggleFilter" @select-departments="selectDepartments" @clear-analysis-filters="clearAnalysisFilters" />
       </div>
       <transition name="preview-slide" @after-enter="refreshChartSizes" @after-leave="refreshChartSizes">
         <article v-if="previewOpen" id="home-preview-panel" class="preview-overlay bi-panel" role="region" aria-label="匹配房源预览">
@@ -126,13 +127,14 @@
 </template>
 
 <script>
+import MarketPulse from '../components/MarketPulse.vue';
 import HousingInsightBoard from '../components/HousingInsightBoard.vue';
 import { getChartRows, houseNumber } from '../api/housing';
 import { BLANK_FILTERS, filterDefinitions, cloneFilters, serializeFilters, filtersEqual, isMultiKey, selectedValues, hasSelection, toggleSelection, filterLabel, housingFacetOptions, reconcileOnlineDepartments, listingYear, normalizedQuery, matchesHousing, rowsWithoutDimension, buildPriceBinsFD, numericExtent, priceRangeDrift, distributionSelectionRange } from '../utils/housingFilters';
 
 export default {
   name: 'HousingDashboard',
-  components: { HousingInsightBoard },
+  components: { HousingInsightBoard, MarketPulse },
   data() {
     return {
       rows: [],
@@ -145,6 +147,7 @@ export default {
       filterOpen: false,
       previewOpen: false,
       source: null,
+      activity: null,
       dataset: 'online',
       filters: cloneFilters(BLANK_FILTERS),
       brushRanges: {areaBucket:null,ageBucket:null,priceBucket:null},
@@ -302,6 +305,12 @@ export default {
     onFilterChange(key) {
       if (key==='time') this.draftFilters.date='';
     },
+    selectDepartments(department) {
+      const next = {...this.filters,department};
+      this.syncBrushRanges(next);
+      this.filters = next;
+      if (this.filterOpen) this.draftFilters = cloneFilters(next);
+    },
     toggleFilter({ key, value }) {
       if (!key) return;
       const next = toggleSelection(this.filters,key,value);
@@ -348,6 +357,7 @@ export default {
           this.complete = res.complete;
           const previousKind = this.source?.recordKind;
           this.source = res.source;
+          this.activity = res.activity;
           if (!background && previousKind !== res.source.recordKind) {
             const next = this.reconcileSourceFilters(this.filters);
             if (next !== this.filters) {

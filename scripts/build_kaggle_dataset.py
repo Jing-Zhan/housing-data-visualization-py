@@ -22,7 +22,6 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -85,6 +84,7 @@ def sha256(path: Path) -> str:
 
 def read_source(path: Path) -> pd.DataFrame:
     """读取 Kaggle ZIP 内的 new.csv 或直接读取 CSV。"""
+    import pandas as pd
     if path.suffix.lower() == ".zip":
         with tempfile.TemporaryDirectory() as directory:
             with zipfile.ZipFile(path) as archive:
@@ -124,6 +124,7 @@ def number_text(value, digits: int = 2) -> str | None:
 
 
 def build_rows(frame: pd.DataFrame, year: int, limit: int) -> pd.DataFrame:
+    import pandas as pd
     missing = [column for column in REQUIRED_COLUMNS if column not in frame.columns]
     if missing:
         raise ValueError(f"原始数据缺少字段：{', '.join(missing)}")

@@ -27,6 +27,23 @@ export function normalizeDistrict(name) {
   return raw;
 }
 
+// Exact labels shared with Beijing's published administrative divisions.
+// https://mzj.beijing.gov.cn/art/2026/1/26/art_9984_690896.html
+const DISTRICT_BY_BOARD = {
+  梨园:'通州区', '九棵树(家乐福)':'通州区',
+  回龙观:'昌平区', 霍营:'昌平区', 南口:'昌平区',
+  天宫院:'大兴区', 中关村:'海淀区', 万柳:'海淀区', 学院路:'海淀区',
+  望京:'朝阳区', 常营:'朝阳区', 双井:'朝阳区', 劲松:'朝阳区',
+  安定门:'东城区', 西单:'西城区', 月坛:'西城区', 广安门:'西城区',
+  马家堡:'丰台区', 西罗园:'丰台区', 和义:'丰台区',
+  溪翁庄镇:'密云区'
+};
+
+export function listingDistrict(label) {
+  const value=normalizeDistrict(label);
+  return Object.prototype.hasOwnProperty.call(DISTRICT_BY_BOARD,value) ? DISTRICT_BY_BOARD[value] : value;
+}
+
 function countVertices(value) {
   if (!Array.isArray(value) || !value.length) return 0;
   if (typeof value[0] === 'number' && typeof value[1] === 'number') return 1;

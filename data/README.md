@@ -100,3 +100,14 @@ python scripts/verify_adapter_module.py
 ```
 
 没有外网时仍可使用 `data/sample_house.csv` 或 `DATA_SOURCE=mock` 演示。
+
+
+## 市场追踪数据口径
+
+`kaggle_beijing_monthly.json` 汇总 Kaggle 原始北京成交样本的 2011–2017 年完整年份。以详情 URL 去重，面积保留 10–1000 ㎡、总价保留 10–10000 万元，按月展示样本套数和成交单价中位数。详情模式仍使用独立的 2017 年 5,000 条样本。派生统计沿用原数据 CC BY-NC-SA 4.0，来源为 Ruiqurm 的 [Housing price in Beijing](https://www.kaggle.com/datasets/ruiqurm/lianjia)。
+
+```powershell
+python scripts/build_market_trend.py data/raw/lianjia.zip
+```
+
+在线追踪以成功采集入库的最早版本作为首次发现时间，按日或月累计。首批包含采集开始前已经挂牌的房源；后来出现的记录也只能确认本站何时首次发现。在线列表的样本单价按当前已采集的挂牌记录计算，和历史成交单价采用独立视图。

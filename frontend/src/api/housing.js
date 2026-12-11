@@ -57,6 +57,12 @@ export async function getChartRows(revision, dataset) {
     if (response.status === 304) return null;
     const data = unwrap(response);
     if (!Array.isArray(data.items)) throw new Error('房源快照数据格式错误');
-    return {rows: Object.freeze(data.items), total: data.total, complete: data.complete, source: data.source};
+    return {rows: Object.freeze(data.items), total: data.total, complete: data.complete, source: data.source, activity: data.activity};
   } catch (e) { throw friendly(e); }
+}
+
+
+export async function getHistoricalTrend() {
+  try { return unwrap(await client.get('/dashboard/historical-trend')); }
+  catch (error) { throw friendly(error); }
 }
