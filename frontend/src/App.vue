@@ -9,7 +9,7 @@
       <div class="sidebar-foot"><div class="sidebar-foot-kicker">SYSTEM STATUS</div><div class="sidebar-status"><span class="status-light"></span> 前后端协作环境</div><small>Housing Analytics · v0.1</small></div>
     </aside>
     <div v-if="mobileNav" class="sidebar-backdrop" @click="mobileNav=false"></div>
-    <div class="workspace-content"><div class="mobile-nav-trigger"><button type="button" @click="mobileNav=!mobileNav" aria-label="展开页面导航">☰</button></div><Header :theme="theme" @toggle-theme="setTheme(theme==='dark'?'light':'dark')" /><main class="bi-main"><router-view /></main></div>
+    <div class="workspace-content"><div class="mobile-nav-trigger"><button type="button" @click="mobileNav=!mobileNav" aria-label="展开页面导航">☰</button></div><Header :theme="theme" @toggle-theme="setTheme(theme==='dark'?'light':'dark')" /><main class="bi-main"><transition name="workspace-view"><router-view /></transition></main></div>
   </div>
 </template>
 <script>
@@ -70,4 +70,14 @@ button:disabled{cursor:not-allowed;opacity:.55}
 .bi-pagehead p{font-size:13px;color:#8d97aa;margin:7px 0 0}
 .bi-pill{padding:8px 11px;font-size:12px;color:#6d5cc9;background:#f0edff;border-radius:6px}
 @media(max-width:760px){.bi-main{padding:20px 14px 40px}.bi-pagehead{align-items:flex-start;flex-direction:column}}
+</style>
+
+<style>
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-view-enter-active { transition: opacity 150ms ease-out, transform 150ms ease-out; }
+  .workspace-view-enter { opacity: 0; transform: translateY(4px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-sidebar, .sidebar-links a { transition: none !important; }
+}
 </style>

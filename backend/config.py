@@ -50,6 +50,10 @@ class Config:
         "charset": os.getenv("DB_CHARSET", "utf8mb4"),
     }
 
+    AGENT_BASE_URL = os.getenv("AGENT_BASE_URL", "https://api.openai.com/v1")
+    AGENT_API_KEY = os.getenv("AGENT_API_KEY") or os.getenv("OPENAI_API_KEY", "")
+    AGENT_MODEL = os.getenv("AGENT_MODEL", "")
+
     JSON_AS_ASCII = False
 
 

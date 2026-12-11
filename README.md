@@ -217,3 +217,15 @@ python websocket_chat.py   # 对话服务，端口 5001
 ## 许可
 
 仅用于课程教学与学习，数据版权归原平台所有。
+
+
+## 本地验收 AI 助手
+
+在仓库根目录的 `.env` 中填写 `AGENT_BASE_URL`、`AGENT_MODEL` 和 `AGENT_API_KEY`。
+模型服务需要支持兼容 OpenAI Chat Completions 的函数调用。配置修改后重启 Flask。
+
+- 对话页面：[AI 助手](http://127.0.0.1:8080/ai-chat)
+- `POST /api/agent/chat` 接收 `{"question":"按户型统计朝阳区 500 万以内的两居并画柱状图"}`。追问时带上上一次响应中的 `session`。
+- `GET /api/agent/tools` 返回当前注册工具。`GET /api/ai/health` 返回配置状态。
+- 北京历史样本可设置 `DATA_SOURCE=csv`、`CSV_PATH=data/kaggle_beijing_2017.csv`。历史样本的日期只保留月日，无法验证“最近三个月”这类依赖年份的问题。
+- 报告工具支持生成草稿。预测、相似检索和文件导出仍依赖对应模块。
