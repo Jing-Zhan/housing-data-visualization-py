@@ -296,3 +296,13 @@ export function housingFacetOptions(key, rows, filters) {
     return [{value,count,disabled:!count&&!selected.includes(value)}];
   });
 }
+
+
+export function reconcileOnlineDepartments(filters, rows) {
+  const available = new Set(rows.map(row=>String(row.department || '').trim()).filter(Boolean));
+  const selected = selectedValues(filters,'department');
+  if (!available.size || !selected.length) return {filters, removed:[]};
+  const removed = selected.filter(name=>!available.has(name));
+  if (!removed.length) return {filters, removed};
+  return {filters:{...filters,department:selected.filter(name=>available.has(name))}, removed};
+}

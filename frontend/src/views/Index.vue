@@ -68,6 +68,14 @@
       <div v-if="!complete && rows.length" class="sample-note">分析结果基于已读取的 {{ rows.length }} 条房源，尚未覆盖完整数据库。</div>
     </section>
 
+    <div v-if="removedDepartments.length" class="filter-notice" role="status">
+      <span>在线数据按板块分组，已移除当前数据中不存在的区域筛选：{{removedDepartments.join('、')}}。</span>
+      <button type="button" class="bi-button" @click="removedDepartments=[]">知道了</button>
+    </div>
+    <div v-if="rows.length && !filtered.length && analysisFilterCount" class="filter-notice" role="status">
+      <span>当前筛选没有匹配房源，已加载 {{total}} 条记录。</span>
+      <button type="button" class="bi-button" @click="resetFilters">清除全部筛选</button>
+    </div>
     <div v-if="error" class="alert bi-panel" role="alert">{{ error }}。请检查 Flask 是否运行以及 /api 代理配置。</div>
     <div v-if="loading && !rows.length && !error" class="state-panel bi-panel" role="status">
       <div class="state-mark loading-mark">◌</div><h2>正在读取房源数据</h2>
@@ -114,7 +122,7 @@
 <script>
 import HousingInsightBoard from '../components/HousingInsightBoard.vue';
 import { getChartRows, houseNumber } from '../api/housing';
-import { BLANK_FILTERS, filterDefinitions, cloneFilters, serializeFilters, filtersEqual, isMultiKey, selectedValues, hasSelection, toggleSelection, filterLabel, housingFacetOptions, listingYear, normalizedQuery, matchesHousing, rowsWithoutDimension, buildPriceBinsFD, numericExtent, priceRangeDrift, distributionSelectionRange } from '../utils/housingFilters';
+import { BLANK_FILTERS, filterDefinitions, cloneFilters, serializeFilters, filtersEqual, isMultiKey, selectedValues, hasSelection, toggleSelection, filterLabel, housingFacetOptions, reconcileOnlineDepartments, listingYear, normalizedQuery, matchesHousing, rowsWithoutDimension, buildPriceBinsFD, numericExtent, priceRangeDrift, distributionSelectionRange } from '../utils/housingFilters';
 
 export default {
   name: 'HousingDashboard',
@@ -127,6 +135,7 @@ export default {
       loading: false,
       error: '',
       refreshError: '',
+      removedDepartments: [],
       filterOpen: false,
       previewOpen: false,
       source: null,
@@ -201,8 +210,12 @@ export default {
     '$route.query': {
       deep: true,
       handler(query) {
-        const next=normalizedQuery(query||{});
-        if(filtersEqual(next,this.filters))return;
+        const requested=normalizedQuery(query||{});
+        const next=this.reconcileSourceFilters(requested);
+        if(filtersEqual(next,this.filters)){
+          if(next!==requested)this.$router.replace({path:'/',query:serializeFilters(next)}).catch(()=>{});
+          return;
+        }
         this.syncBrushRanges(next);
         this.filters=next;
         this.draftFilters=cloneFilters(next);
@@ -262,9 +275,17 @@ export default {
     refreshChartSizes() {
       window.dispatchEvent(new Event('resize'));
     },
+    reconcileSourceFilters(filters) {
+      if (this.source?.recordKind !== 'online_listings') return filters;
+      const result = reconcileOnlineDepartments(filters,this.rows);
+      if (result.removed.length) this.removedDepartments = result.removed;
+      return result.filters;
+    },
     resetFilters() {
       this.syncBrushRanges(BLANK_FILTERS);
-      this.filters = { ...BLANK_FILTERS };
+      this.filters = cloneFilters(BLANK_FILTERS);
+      this.draftFilters = cloneFilters(BLANK_FILTERS);
+      this.removedDepartments = [];
     },
     clearAnalysisFilters() {
       const next={...this.filters,ageBucket:'',areaBucket:'',keyword:[]};
@@ -309,7 +330,16 @@ export default {
           this.rows = res.rows;
           this.total = res.total;
           this.complete = res.complete;
+          const previousKind = this.source?.recordKind;
           this.source = res.source;
+          if (!background && previousKind !== res.source.recordKind) {
+            const next = this.reconcileSourceFilters(this.filters);
+            if (next !== this.filters) {
+              this.syncBrushRanges(next);
+              this.filters = next;
+              this.draftFilters = cloneFilters(next);
+            }
+          }
         }
       } catch (e) {
         if (id === this.requestId) {
@@ -325,6 +355,7 @@ export default {
 </script>
 
 <style scoped>
+.filter-notice {display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-text);background:var(--shell-inset);}
 .source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 .dashboard {min-width:0;}
 .dashboard .dashboard-console {margin:0 0 13px!important;padding:0!important;background:transparent!important;border:0!important;box-shadow:none!important;overflow:visible!important;}
@@ -387,6 +418,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.filter-notice {display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-text);background:var(--shell-inset);}
 .source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* Flat KPI deck with centered typography and a genuine slide-in filter sheet. */
 .dashboard .kpi-deck {overflow:hidden;border-radius:15px;}
@@ -406,12 +438,14 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.filter-notice {display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-text);background:var(--shell-inset);}
 .source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 .dashboard .filter-main.has-selection strong{-webkit-line-clamp:unset!important;display:block!important;max-height:73px!important;overflow:hidden!important;line-height:1.18!important;font-size:clamp(11px,.88vw,14px)!important;overflow-wrap:anywhere!important;}
 .dashboard .filter-main.many-selection strong{font-size:clamp(10px,.76vw,12px)!important;line-height:1.15!important;}
 </style>
 
 <style scoped>
+.filter-notice {display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-text);background:var(--shell-inset);}
 .source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* Fixed-height KPI deck in both states. No expansion-induced height changes. */
 .dashboard .kpi-deck,
@@ -568,6 +602,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 
 
 <style scoped>
+.filter-notice {display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-text);background:var(--shell-inset);}
 .source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* KPI card typography: use the full height, with the pictogram at top-left. */
 .dashboard .kpi-deck .stat {
@@ -711,6 +746,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.filter-notice {display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-text);background:var(--shell-inset);}
 .source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* Stable, content-specific KPI composition. Do not let numeric formatting affect filter chips. */
 .dashboard .kpi-deck .stat {
@@ -809,6 +845,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.filter-notice {display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-text);background:var(--shell-inset);}
 .source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* Align all four KPI cards to the filter card's original title and icon. */
 .dashboard .kpi-deck .stat {
@@ -852,6 +889,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.filter-notice {display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-text);background:var(--shell-inset);}
 .source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* Filter panel action hierarchy; the close control remains in its title group. */
 .dashboard .filter-expanded-actions {
@@ -899,6 +937,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.filter-notice {display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-text);background:var(--shell-inset);}
 .source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 .dashboard .multi-field{position:relative;flex:0 0 112px;min-width:112px;width:112px}
 .dashboard .multi-field .bi-field{width:100%;min-width:0;height:36px!important;min-height:36px!important;text-align:left}
@@ -914,6 +953,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.filter-notice {display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-text);background:var(--shell-inset);}
 .source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* Multi-select lists must not be clipped by the KPI deck's legacy overflow mask. */
 .dashboard .kpi-deck.filters-open{overflow:visible!important}
@@ -925,6 +965,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.filter-notice {display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-text);background:var(--shell-inset);}
 .source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* Multi-select dropdowns are allowed to leave the 148px floating filter panel.
    Raise the whole parent layer above the analysis stage, not merely the menu. */
@@ -983,6 +1024,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.filter-notice {display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-text);background:var(--shell-inset);}
 .source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* The same vector chevron as a native select, not a text glyph or border corner. */
 .dashboard .multi-trigger {
