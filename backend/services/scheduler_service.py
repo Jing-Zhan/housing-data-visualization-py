@@ -19,11 +19,14 @@ def start_scheduler(app, interval_seconds: int = 30) -> BackgroundScheduler:
     if _scheduler is not None and _scheduler.running:
         return _scheduler
 
+    from backend.runtime import refresh_rows
     from backend.services.data_service import collect_once
 
     def _run_safely() -> None:
         try:
             info = collect_once(app)
+            if info["inserted"] and app.config.get("DATA_READ_SOURCE") == "db":
+                refresh_rows(app)
             app.logger.info("定时采集完成：%s", info)
         except Exception as exc:  # 采集/入库异常只记日志，不中断调度
             app.logger.error("定时采集失败：%s", exc)

@@ -390,6 +390,8 @@ def restore_version(version_id):
     except Exception:  # noqa: BLE001
         current_app.logger.exception("回滚失败")
         return jsonify({"code": 500, "message": "回滚失败", "data": None}), 500
+    if current_app.config.get("DATA_READ_SOURCE") == "db":
+        refresh_rows(current_app)
     return jsonify(
         {"code": 200, "message": "success", "data": {"versionId": version_id, "restored": restored}}
     )

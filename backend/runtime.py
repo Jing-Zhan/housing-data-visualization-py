@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime, timezone
+from uuid import uuid4
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -16,7 +18,6 @@ from backend.domain.profile import DomainProfile
 PROFILE_KEY = "domain_profile"
 ADAPTER_KEY = "data_adapter"
 ROWS_KEY = "data_rows"
-SOURCE_KEY = "housing_read_source"
 
 
 def init_runtime(app: Flask) -> DomainProfile:
@@ -27,7 +28,6 @@ def init_runtime(app: Flask) -> DomainProfile:
     app.extensions[PROFILE_KEY] = profile
     app.extensions[ADAPTER_KEY] = adapter
     app.extensions[ROWS_KEY] = None
-    app.extensions[SOURCE_KEY] = {}
     return profile
 
 
@@ -72,7 +72,8 @@ def get_rows(app: Flask, limit: Optional[int] = None, refresh: bool = False) -> 
     """
     cached = app.extensions.get(ROWS_KEY)
     if cached is not None and not refresh:
-        return cached if limit is None else cached[:limit]
+        rows, _ = cached
+        return rows if limit is None else rows[:limit]
 
     if app.config.get("DATA_READ_SOURCE") == "db":
         try:
@@ -82,8 +83,7 @@ def get_rows(app: Flask, limit: Optional[int] = None, refresh: bool = False) -> 
             if repo.ping():
                 rows = repo.list_cases(limit=5000)
                 if rows:
-                    app.extensions[ROWS_KEY] = rows
-                    app.extensions[SOURCE_KEY] = {"kind": "db", "label": "本地数据库"}
+                    cache_snapshot(app, rows, {"kind": "db", "label": "本地数据库"})
                     return rows if limit is None else rows[:limit]
         except Exception:
             app.logger.warning("读取数据库失败，回退到适配器数据")
@@ -95,9 +95,22 @@ def get_rows(app: Flask, limit: Optional[int] = None, refresh: bool = False) -> 
         source.update(csv_source(Path(adapter.options["path"])))
         if source.get("year"):
             rows = [{**row, "year": source["year"]} for row in rows]
-    app.extensions[ROWS_KEY] = rows
-    app.extensions[SOURCE_KEY] = source
+    cache_snapshot(app, rows, source)
     return rows if limit is None else rows[:limit]
+
+
+def cache_snapshot(app: Flask, rows: List[Dict[str, Any]], source: dict) -> None:
+    app.extensions[ROWS_KEY] = (rows, {
+        **source,
+        "revision": uuid4().hex,
+        "loadedAt": datetime.now(timezone.utc).isoformat(),
+        "autoRefresh": app.config.get("DATA_READ_SOURCE") == "db",
+    })
+
+
+def get_snapshot(app: Flask) -> tuple:
+    get_rows(app)
+    return app.extensions[ROWS_KEY]
 
 
 def csv_source(path: Path) -> dict:

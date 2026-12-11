@@ -47,9 +47,14 @@ export function houseNumber(value) {
   const n = Number(String(value).replace(/[,\s㎡万]/g,''));
   return Number.isFinite(n) ? n : null;
 }
-export async function getChartRows() {
+export async function getChartRows(revision) {
   try {
-    const data = unwrap(await client.get('/dashboard/snapshot'));
+    const response = await client.get('/dashboard/snapshot', {
+      headers: revision ? {'If-None-Match': '"' + revision + '"'} : {},
+      validateStatus: status => status === 200 || status === 304
+    });
+    if (response.status === 304) return null;
+    const data = unwrap(response);
     if (!Array.isArray(data.items)) throw new Error('房源快照数据格式错误');
     return {rows: Object.freeze(data.items), total: data.total, complete: data.complete, source: data.source};
   } catch (e) { throw friendly(e); }

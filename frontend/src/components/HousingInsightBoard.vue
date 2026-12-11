@@ -144,14 +144,14 @@
         <div class="insight-head extra-head">
           <strong>补充分析</strong>
           <div class="extra-actions">
-            <select v-model="selectedChart" class="extra-select" @change="refreshExtra">
+            <select v-model="selectedChart" class="extra-select">
               <option v-for="option in extraChartOptions" :key="option.id" :value="option.id">{{ option.title }}</option>
             </select>
             <button v-if="showClearExtra" class="mini-link" @click="clearActiveExtraFilter">清除</button>
           </div>
         </div>
 
-        <div v-if="!extraData.length" class="extra-empty">当前条件下暂无图表数据</div>
+        <div v-if="!extraData.length" class="extra-empty" role="status">{{ extraEmptyMessage }}</div>
         <div v-else ref="extraChart" class="extra-chart"></div>
       </article>
     </div>
@@ -259,6 +259,11 @@ export default {
     decoration() { return this.focusValues(this.categoryCounts('gender', row=>row.gender),'gender'); },
     decorationTotal() { return Math.max(1, this.decoration.reduce((sum, item) => sum + item.value, 0)); },
     extraData() { return this.getExtraData(this.selectedChart); },
+    extraEmptyMessage() {
+      if (this.selectedChart === 'words' && this.historical) return '历史成交样本未提供房源描述，无法统计卖点关键词。';
+      if (this.selectedChart === 'words') return '当前条件下没有可统计的卖点关键词。';
+      return '当前条件下暂无图表数据。';
+    },
     keywordRanks() { return this.getExtraData('words'); },
     showClearExtra() {
       if (this.selectedChart === 'words') return hasSelection(this.filters,'keyword');
@@ -269,7 +274,8 @@ export default {
   watch: {
     rows: 'scheduleChartUpdate',
     filters: 'scheduleChartUpdate',
-    mapMetric() { this.$nextTick(this.refreshMap); }
+    mapMetric() { this.$nextTick(this.refreshMap); },
+    selectedChart() { this.$nextTick(this.refreshExtra); }
   },
   mounted() {
     this.loadBoundary();
@@ -551,6 +557,7 @@ export default {
       }, {lazyUpdate:true});
     },
     refreshExtra() {
+      if (this._isDestroyed) return;
       if (!this.$refs.extraChart) {
         if(this._extraChart){this._resizeObserver?.unobserve(this._extraChart.getDom());this._extraChart.dispose();this._extraChart=null;}
         return;

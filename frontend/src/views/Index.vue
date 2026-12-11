@@ -1,7 +1,7 @@
 <template>
   <section class="dashboard">
     <div v-if="source" class="source-line">
-      <span>{{ sourceCaption }}</span>
+      <span>{{ sourceCaption }}<span v-if="refreshError" role="status"> · {{refreshError}}</span></span>
       <button class="bi-button" type="button" :disabled="loading" @click="load">{{loading?'读取中…':'重新读取'}}</button>
     </div>
     <section class="dashboard-console bi-panel" aria-label="市场指标和操作">
@@ -123,6 +123,7 @@ export default {
       complete: false,
       loading: false,
       error: '',
+      refreshError: '',
       filterOpen: false,
       previewOpen: false,
       source: null,
@@ -139,6 +140,10 @@ export default {
       if (this.historical) return `北京 · ${this.source.year} 年成交样本 · ${this.source.label}（离线）`;
       if (this.source.recordKind === 'listing_snapshot') return `${this.source.label} · 采集于 ${this.source.collectedAt.slice(0,10)}（离线）`;
       if (this.source.kind === 'mock') return '模拟数据 · 课程演示';
+      if (this.source.kind === 'db') {
+        const checked = new Date(this.source.loadedAt).toLocaleTimeString('zh-CN');
+        return `本地数据库 · 自动检测更新 · 当前快照读取于 ${checked}`;
+      }
       return this.source.label;
     },
     visibleFilterDefs() {
@@ -213,6 +218,13 @@ export default {
     this.syncBrushRanges(this.filters);
     this.draftFilters=cloneFilters(this.filters);
     this.load();
+    this.snapshotTimer = window.setInterval(() => {
+      if (!document.hidden && this.source?.autoRefresh && !this.loading) this.loadSnapshot(true);
+    }, 30000);
+  },
+  beforeDestroy() {
+    window.clearInterval(this.snapshotTimer);
+    this.requestId++;
   },
   methods: {
     isMultiKey,selectedValues,filterLabel,
@@ -280,20 +292,26 @@ export default {
     openHouses() {
       this.$router.push({path:'/houses',query:serializeFilters(this.filters)});
     },
-    async load() {
+    load() { return this.loadSnapshot(false); },
+    async loadSnapshot(background) {
+      if (this.loading) return;
       this.loading = true;
-      this.error = '';
+      this.refreshError = '';
+      if (!background) this.error = '';
       const id = this.requestId = (this.requestId || 0) + 1;
       try {
-        const res = await getChartRows();
-        if (id === this.requestId) {
+        const res = await getChartRows(this.source?.revision);
+        if (id === this.requestId && res && res.source.revision !== this.source?.revision) {
           this.rows = res.rows;
           this.total = res.total;
           this.complete = res.complete;
           this.source = res.source;
         }
       } catch (e) {
-        if (id === this.requestId) this.error = e.message;
+        if (id === this.requestId) {
+          if (this.rows.length) this.refreshError = '更新检查失败，继续显示上一份快照';
+          else this.error = e.message;
+        }
       } finally {
         if (id === this.requestId) this.loading = false;
       }
