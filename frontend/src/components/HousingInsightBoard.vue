@@ -12,12 +12,8 @@
         </div>
         <div class="map-content compact-map">
           <div class="geo-pane">
-            <div v-show="mapReady && (!online || hasMappedRegions)" ref="map" class="geo-chart" aria-label="北京区县地图，可滚轮缩放并拖动平移"></div>
-            <div v-if="online && mapReady && !hasMappedRegions" class="geo-fallback">
-              <strong>公开列表提供的是板块名称</strong>
-              <span>可在右侧查看板块排行。行政区地图按可匹配的区县数据着色。</span>
-            </div>
-            <div v-else-if="!mapReady" class="geo-fallback">
+            <div v-show="mapReady" ref="map" class="geo-chart" aria-label="北京区县地图，可滚轮缩放并拖动平移"></div>
+            <div v-if="!mapReady" class="geo-fallback">
               <strong>{{ mapError ? '地图边界暂不可用' : '正在载入北京行政边界' }}</strong>
               <span>{{ mapError ? '仍可点击右侧区域排行筛选；地图首次加载需要可访问公开 GeoJSON。' : '房源统计来自当前数据，边界仅用于地图绘制。' }}</span>
               <button v-if="mapError" class="retry-link" @click="loadBoundary">重新加载地图</button>
@@ -25,7 +21,7 @@
           </div>
           <div class="region-list">
             <div class="rank-top">
-              <strong>区域排行</strong>
+              <strong>{{online?'板块排行':'区域排行'}}</strong>
               <button type="button" class="mini-link" @click="toggleFocus('department')">{{focusMode.department?'全部':'只看选中'}}</button><button v-if="hasSelection(filters,'department')" class="mini-link" @click="clearCategory('department')">清除</button>
             </div>
             <button
@@ -42,6 +38,7 @@
             <p v-if="!rankedRegions.length" class="empty-mini">暂无区域记录</p>
           </div>
         </div>
+        <p v-if="online" class="map-coverage">当前筛选中，{{mappedCount}} / {{selectedSampleCount}} 套可匹配行政区；其余房源见板块排行。</p>
       </article>
       <article class="insight-card area-insight">
         <div class="insight-head compact-head">
@@ -79,7 +76,8 @@
             <span>{{ r.name }}</span>
           </button>
         </div>
-        <p v-else class="empty-mini">当前条件下暂无房龄数据</p>
+        <p v-else class="empty-mini">{{online && selectedSampleCount ? `这 ${selectedSampleCount} 套房源未公开建成年份` : '当前条件下暂无房龄数据'}}</p>
+        <small v-if="online && ageRanks.length && ageUnknownCount" class="map-coverage">另有 {{ageUnknownCount}} 套未公开建成年份。</small>
       </article>
 
       <div class="bottom-split-group">
@@ -226,11 +224,12 @@ export default {
         return {...r,avgPrice:r.n?r.sum/r.n:0};
       });
     },
-    hasMappedRegions() {
-      if (!this.mapGeo) return false;
-      const linked = new Set(this.regionGroups.filter(region=>region.count).map(region=>region.name));
-      return this.mapGeo.features.some(feature=>linked.has(norm(feature.properties.name || feature.properties.fullname)));
+    mappedCount() {
+      if (!this.mapGeo) return 0;
+      const districts = new Set(this.mapGeo.features.map(feature=>norm(feature.properties.name || feature.properties.fullname)));
+      return this.rowsFor().filter(row=>districts.has(norm(row.department))).length;
     },
+    ageUnknownCount() { return this.rowsFor('ageBucket').filter(row=>houseNumber(row.age)===null).length; },
     rankedRegions() {
       const regions=this.regionGroups.map(r=>({...r,value:this.mapMetric==='count'?r.count:r.avgPrice}));
       if(this.focusMode.department && hasSelection(this.filters,'department'))
@@ -679,11 +678,11 @@ export default {
     },
     resetView() { resetMapView(this._mapChart); },
     refreshMap() {
-      if (!this.mapReady || !this.$refs.map || !this.mapGeo || (this.online && !this.hasMappedRegions)) return;
+      if (!this.mapReady || !this.$refs.map || !this.mapGeo) return;
       if (!this._mapChart) {
         this._mapChart = echarts.init(this.$refs.map, null, { devicePixelRatio: Math.min((window.devicePixelRatio || 1) * 1.5, 3) });
         this.observeChartSurface(this.$refs.map);
-        this._mapChart.on('click', (p) => { if (p.name) this.toggleFilter('department', norm(p.name)); });
+        this._mapChart.on('click', (p) => { if (p.name && (!this.online || this.regionGroups.some(r=>r.name===norm(p.name) && r.count))) this.toggleFilter('department', norm(p.name)); });
       }
       const dark = document.documentElement.getAttribute('data-theme') === 'dark';
       const ink = dark ? '#cfc9e8' : '#4d4b67';
@@ -694,7 +693,7 @@ export default {
         return {
           name: n,
           value: record && record.count ? (this.mapMetric === 'count' ? record.count : record.avgPrice) : null,
-          itemStyle: this.isActiveCategory('department',norm(n)) ? { borderColor: '#E6B5D0', borderWidth: 3,opacity:1 } : (hasSelection(this.filters,'department') ? {opacity:.12} : undefined)
+          itemStyle: this.isActiveCategory('department',norm(n)) ? { borderColor: '#E6B5D0', borderWidth: 3,opacity:1 } : (hasSelection(this.filters,'department') && record ? {opacity:.3} : undefined)
         };
       });
       const values = data.filter((r) => r.value !== null).map((r) => r.value);
@@ -712,6 +711,7 @@ export default {
           textStyle: { color: ink },
           formatter: (p) => {
             const r = regionMap.get(norm(p.name));
+            if (this.online && !r?.count) return `${p.name}<br/>当前样本暂无可归入该区的记录`;
             return `${p.name}<br/>房源数量：${r ? r.count : 0} 套<br/>平均挂牌总价：${r && r.n ? r.avgPrice.toFixed(1) + ' 万元' : '—'}`;
           }
         },
@@ -720,7 +720,7 @@ export default {
           max: Math.max(max, min + 0.01),
           left: 5,
           bottom: 0,
-          show: true,
+          show: values.length > 0,
           calculable: false,
           itemHeight: 66,
           itemWidth: 10,
@@ -750,6 +750,7 @@ export default {
 </script>
 
 <style scoped>
+.map-coverage {display:block;margin:6px 0 0;font-size:12px;color:var(--shell-muted);}
 .insights-board{display:grid;gap:12px;margin-top:0;margin-bottom:10px}
 .insight-main{display:grid;grid-template-columns:1fr;gap:12px}
 .insight-secondary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}

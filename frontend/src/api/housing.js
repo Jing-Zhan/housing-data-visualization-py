@@ -47,9 +47,10 @@ export function houseNumber(value) {
   const n = Number(String(value).replace(/[,\s㎡万]/g,''));
   return Number.isFinite(n) ? n : null;
 }
-export async function getChartRows(revision) {
+export async function getChartRows(revision, dataset) {
   try {
     const response = await client.get('/dashboard/snapshot', {
+      params: dataset ? {dataset} : {},
       headers: revision ? {'If-None-Match': '"' + revision + '"'} : {},
       validateStatus: status => status === 200 || status === 304
     });

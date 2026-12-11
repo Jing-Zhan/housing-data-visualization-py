@@ -1,8 +1,14 @@
 <template>
   <section class="dashboard">
-    <div v-if="source" class="source-line">
-      <span>{{ sourceCaption }}<span v-if="refreshError" role="status"> · {{refreshError}}</span></span>
-      <button class="bi-button" type="button" :disabled="loading" @click="load">{{loading?'读取中…':'重新读取'}}</button>
+    <div class="source-line">
+      <span>{{ source ? sourceCaption : '数据来源' }}<span v-if="refreshError" role="status"> · {{refreshError}}</span></span>
+      <div class="source-actions">
+        <select aria-label="数据范围" v-model="dataset" @change="changeDataset" :disabled="loading">
+          <option value="online">在线挂牌样本</option>
+          <option value="historical">2017 历史成交</option>
+        </select>
+        <button class="bi-button" type="button" :disabled="loading" @click="load">{{loading?'读取中…':'重新读取'}}</button>
+      </div>
     </div>
     <section class="dashboard-console bi-panel" aria-label="市场指标和操作">
       <div class="kpi-deck" :class="{'filters-open':filterOpen}">
@@ -94,7 +100,7 @@
             <div><h2>匹配房源 <span>{{ filtered.length.toLocaleString('zh-CN') }} / {{ total.toLocaleString('zh-CN') }} 套</span></h2>
               <p>查看当前筛选下的房源</p></div>
             <div class="preview-actions">
-              <button type="button" class="bi-button primary" @click="openHouses">查看全部房源 →</button>
+              <button v-if="dataset!=='historical'" type="button" class="bi-button primary" @click="openHouses">查看全部房源 →</button>
               <button type="button" class="bi-button" @click="togglePreview">返回分析图表</button>
             </div>
           </div>
@@ -112,7 +118,7 @@
               <tbody v-else><tr><td colspan="8" class="empty">当前条件下暂无匹配房源。可以返回筛选条件重新选择。</td></tr></tbody>
             </table>
           </div>
-          <p v-if="filtered.length>30" class="preview-tip">预览前 30 条；完整记录请进入房源明细页。</p>
+          <p v-if="filtered.length>30" class="preview-tip">{{dataset==='historical'?'预览前 30 条历史成交。':'预览前 30 条；完整记录请进入房源明细页。'}}</p>
         </article>
       </transition>
     </div>
@@ -139,6 +145,7 @@ export default {
       filterOpen: false,
       previewOpen: false,
       source: null,
+      dataset: 'online',
       filters: cloneFilters(BLANK_FILTERS),
       brushRanges: {areaBucket:null,ageBucket:null,priceBucket:null},
       draftFilters: cloneFilters(BLANK_FILTERS),
@@ -154,7 +161,7 @@ export default {
       if (this.source.kind === 'mock') return '模拟数据 · 课程演示';
       if (this.source.kind === 'db') {
         const checked = new Date(this.source.loadedAt).toLocaleTimeString('zh-CN');
-        const origin = this.source.recordKind === 'online_listings' ? '链家北京公开挂牌 · 在线采集' : '本地数据库';
+        const origin = this.source.recordKind === 'online_listings' ? '链家北京公开挂牌第一页 · 累计采集 '+this.total+' 套' : '本地数据库';
         return `${origin} · 每 30 秒检查更新 · 当前快照读取于 ${checked}`;
       }
       return this.source.label;
@@ -317,6 +324,15 @@ export default {
     openHouses() {
       this.$router.push({path:'/houses',query:serializeFilters(this.filters)});
     },
+    changeDataset() {
+      this.closeFilters();
+      this.resetFilters();
+      this.rows = [];
+      this.total = 0;
+      this.source = null;
+      this._priceBinsMemo = null;
+      return this.load();
+    },
     load() { return this.loadSnapshot(false); },
     async loadSnapshot(background) {
       if (this.loading) return;
@@ -325,7 +341,7 @@ export default {
       if (!background) this.error = '';
       const id = this.requestId = (this.requestId || 0) + 1;
       try {
-        const res = await getChartRows(this.source?.revision);
+        const res = await getChartRows(this.source?.revision,this.dataset==='historical'?this.dataset:undefined);
         if (id === this.requestId && res && res.source.revision !== this.source?.revision) {
           this.rows = res.rows;
           this.total = res.total;
@@ -355,6 +371,8 @@ export default {
 </script>
 
 <style scoped>
+.source-actions {display:flex;align-items:center;gap:8px;}
+.source-actions select {background:var(--shell-inset);color:var(--shell-text);border:1px solid var(--shell-line);border-radius:8px;padding:8px;}
 .filter-notice {display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-text);background:var(--shell-inset);}
 .source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 .dashboard {min-width:0;}

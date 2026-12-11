@@ -24,6 +24,12 @@ def test_mock_snapshot_does_not_inherit_historical_year():
     assert result["source"]["kind"] == "mock"
     assert all("year" not in row for row in result["items"])
 
+    historical = client.get("/api/dashboard/snapshot?dataset=historical").json["data"]
+    assert historical["source"]["recordKind"] == "historical_transaction"
+    assert not historical["source"]["autoRefresh"]
+    assert historical["total"] == 5000
+    assert client.get("/api/dashboard/snapshot").json["data"]["source"]["kind"] == "mock"
+
 
 
 def test_database_snapshot_revision_changes_after_cache_refresh(monkeypatch):

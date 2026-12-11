@@ -319,7 +319,11 @@ class LianjiaCrawlerAdapter(DataSourceAdapter):
             None,
         )
         floor = next((part for part in parts if "楼层" in part), None)
-        built_year = self._first_match(r"((?:19|20)\d{2})\s*年建", house_info)
+        year_text = f"{item.get('_title', '')} {house_info}"
+        built_year = (
+            self._first_match(r"((?:19|20)\d{2})\s*年建", year_text)
+            or self._first_match(r"建成\s*((?:19|20)\d{2})\s*年", year_text)
+        )
         age = normalize_integer(f"{built_year}年" if built_year else None)
         community = self._community(parts, position_info)
         department = self._department(position_info, district_label)
