@@ -29,8 +29,20 @@
       </p>
     </template>
 
-    <div v-show="series.length" ref="chart" class="market-chart" role="img"
+    <div v-if="series.length" :key="view" ref="chart" class="market-chart" role="img"
       :aria-label="view==='history'?'历史月度成交套数与单价中位数':'首次发现挂牌套数'"></div>
+    <p v-if="chartError" class="market-note" role="status">{{chartError}}</p>
+    <details v-if="view==='history' && series.length" :open="!!chartError" class="history-values">
+      <summary>查看月度数据</summary>
+      <div class="history-table">
+        <table>
+          <thead><tr><th scope="col">月份</th><th scope="col">成交样本（套）</th><th scope="col">单价中位数（元/㎡）</th></tr></thead>
+          <tbody><tr v-for="item in series" :key="item.period">
+            <th scope="row">{{item.period}}</th><td>{{money(item.count)}}</td><td>{{money(item.unitPrice)}}</td>
+          </tr></tbody>
+        </table>
+      </div>
+    </details>
     <p v-if="!series.length" class="market-note" role="status">{{view==='history' ? (historyError || '正在加载历史走势…') : '暂无成功采集记录。'}}</p>
 
     <div v-if="view==='online' && activity && activity.recent.length" class="recent-list">
@@ -56,7 +68,7 @@ import {getHistoricalTrend} from '../api/housing';
 
 export default {
   props:{activity:{type:Object,default:null}},
-  data(){return {view:'online', period:'daily', district:'全市样本', history:null, historyError:'', baselineCount:null};},
+  data(){return {view:'online', period:'daily', district:'全市样本', history:null, historyError:'', chartError:'', baselineCount:null};},
   computed:{
     newSinceOpen(){return this.activity && this.baselineCount!==null ? Math.max(0,(this.activity.discoveredCount || 0)-this.baselineCount) : 0;},
     districts(){
@@ -75,19 +87,17 @@ export default {
     activity:{immediate:true,handler(value){if(value && this.baselineCount===null)this.baselineCount=value.discoveredCount || 0;}},
     series:'queueChart',
     view(){
+      this.queueChart();
       if(this.view==='history' && !this.history) this.loadHistory();
     }
   },
   mounted(){
     this.queueChart();
-    this._observer=new ResizeObserver(()=>{if(this._chart && this.series.length)this._chart.resize();});
-    this._observer.observe(this.$refs.chart);
     window.addEventListener('housing-theme-change',this.queueChart);
   },
   beforeDestroy(){
     window.removeEventListener('housing-theme-change',this.queueChart);
-    this._observer?.disconnect();
-    this._chart?.dispose();
+    this.disposeChart();
   },
   methods:{
     money(value){
@@ -99,9 +109,39 @@ export default {
       catch(error){this.historyError=error.message;}
     },
     queueChart(){this.$nextTick(this.renderChart);},
+    disposeChart(){
+      this._observer?.disconnect();
+      this._observer=null;
+      this._chart?.dispose();
+      this._chart=null;
+      this._surface=null;
+    },
     renderChart(){
-      if(this._isDestroyed || !this.series.length || !this.$refs.chart) return;
-      if(!this._chart) this._chart=echarts.init(this.$refs.chart);
+      if(this._isDestroyed) return;
+      const surface=this.$refs.chart;
+      if(this._surface!==surface) {
+        this.disposeChart();
+        this._surface=surface;
+        this.chartError='';
+        if(surface && typeof ResizeObserver!=='undefined') {
+          this._observer=new ResizeObserver(()=>{
+            if(this._chart) this._chart.resize();
+            else if(!this.chartError) this.renderChart();
+          });
+          this._observer.observe(surface);
+        }
+      }
+      if(!surface || !surface.clientWidth || !surface.clientHeight) return;
+      try {
+        if(!this._chart) this._chart=echarts.init(surface,null,{renderer:'svg'});
+        this.applyChartOptions();
+        this.chartError='';
+      } catch(error) {
+        this.chartError='图表暂时无法绘制，可查看下方月度数据。';
+        console.error('市场追踪图表绘制失败',error);
+      }
+    },
+    applyChartOptions(){
       const historical=this.view==='history';
       const dark=document.documentElement.getAttribute('data-theme')==='dark';
       const ink=dark?'#d4cde8':'#514b67';
@@ -109,9 +149,6 @@ export default {
       const volume=historical?'成交样本（套）':'首次发现（套）';
       const periods=this.series.map(item=>item.period);
       const zoom=periods.length>16;
-      const chartKey=historical ? this.view : this.period;
-      const changes=this._chartView!==chartKey;
-      this._chartView=chartKey;
       this._chart.setOption({
         animation:!window.matchMedia('(prefers-reduced-motion: reduce)').matches,
         animationDurationUpdate:220,
@@ -126,8 +163,7 @@ export default {
           {type:'bar',name:volume,data:this.series.map(item=>item.count),barMaxWidth:36,itemStyle:{color:'#9180db'}},
           ...(historical?[{type:'line',yAxisIndex:1,name:'成交单价中位数',data:this.series.map(item=>item.unitPrice),showSymbol:false,itemStyle:{color:dark?'#f4b794':'#a94932'}}]:[])
         ]
-      },{notMerge:changes,replaceMerge:['dataZoom']});
-      this._chart.resize();
+      },{replaceMerge:'dataZoom'});
     }
   }
 };
@@ -145,7 +181,10 @@ export default {
 .market-metrics strong {color:var(--shell-text);margin-left:4px;}
 .market-select {display:inline-flex;gap:8px;align-items:center;margin-top:12px;font-size:13px;}
 .market-select select {background:var(--shell-inset);color:var(--shell-text);border:1px solid var(--shell-line);border-radius:6px;padding:6px;}
-.market-chart {height:275px;min-width:0;}
+.market-chart {width:100%;height:275px;min-width:0;}
+.history-values {margin-top:8px;font-size:13px;}
+.history-table {max-height:210px;overflow:auto;margin-top:8px;}
+.history-table th,.history-table td {padding:5px 12px;text-align:left;}
 .recent-list h3 {margin:6px 0;font-size:14px;}
 .recent-list {min-width:0;}
 .new-count {display:inline-block;color:var(--shell-text);font-weight:600;}
