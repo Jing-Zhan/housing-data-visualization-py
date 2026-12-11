@@ -2,7 +2,9 @@ import axios from "axios";
 
 
 const axiosInstance = axios.create({
-    baseURL: 'http://localhost:8080/api',
+    // 相对路径：开发环境走 vue.config.js 的代理，打包后与后端同域，
+    // 避免写死 8080 端口后与其它本地服务（如 Spring 应用）冲突。
+    baseURL: '/api',
     timeout:10000,
 })
 

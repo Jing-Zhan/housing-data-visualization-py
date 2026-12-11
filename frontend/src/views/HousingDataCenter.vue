@@ -33,10 +33,12 @@
         <p class="mini-note">启停设置将在后续采集任务中生效。</p>
       </article>
       <article class="section-card"><div class="card-heading"><h2>数据库健康信息</h2><span class="chip" :class="dbHealth?'mint':'gray'">{{dbHealth?'已读取':'不可用'}}</span></div>
+        <div class="source-line"><span>页面读取来源</span><strong>{{readSourceLabel}}</strong></div>
+        <p class="mini-note">{{readSourceHint}}</p>
         <div class="source-line"><span>MySQL 连通性</span><strong>{{dbHealth?dbHealth.db:'未知'}}</strong></div>
         <div class="source-line"><span>版本数量</span><strong>{{dbHealth?fmt(dbHealth.versions_total):'—'}}</strong></div>
         <div class="source-line"><span>最新版本</span><strong>{{dbHealth&&dbHealth.latest_version ? '#'+dbHealth.latest_version.id : '—'}}</strong></div>
-        <div class="source-line"><span>当前适配器</span><strong>{{currentSourceLabel}}</strong></div>
+        <div class="source-line"><span>采集适配器</span><strong>{{currentSourceLabel}}</strong></div>
       </article>
     </div>
     <article class="section-card content-row"><div class="card-heading"><h2>系统运行概况</h2></div>
@@ -61,7 +63,16 @@ const data = response => { const body=response.data||{}; if(body.code!==200)thro
 export default {
   name:'HousingDataCenter',
   data(){return {summary:{total:null,domain:''},sources:[],sourceKey:'',currentSourceLabel:'—',dbHealth:null,systemHealth:null,dashboardCases:null,sourceStatuses:[],versions:[],versionTotal:0,versionOffset:0,versionLimit:10,versionsLoaded:false,errors:[],loading:false,working:false,file:null,importInfo:null,feedback:'',feedbackError:false};},
-  computed:{versionPage(){return Math.floor(this.versionOffset/this.versionLimit)+1;}},
+  computed:{
+    versionPage(){return Math.floor(this.versionOffset/this.versionLimit)+1;},
+    readSourceValue(){return (this.dbHealth&&this.dbHealth.readSource)||'';},
+    readSourceLabel(){return this.readSourceValue==='db'?'数据库（MySQL）':this.readSourceValue==='mock'?'演示适配器缓存':this.readSourceValue||'—';},
+    readSourceHint(){
+      if(this.readSourceValue==='db')return '页面数字来自 MySQL，与「MySQL 房源总量」一致。';
+      if(this.readSourceValue==='mock')return '页面数字来自适配器缓存，不是库内数据；导入成功也不会改变列表条数。';
+      return '健康接口暂未返回读取来源，无法判断页面数字取自数据库还是适配器。';
+    }
+  },
   mounted(){this.loadAll();},
   methods:{
     fmt(n){return n===null||n===undefined?'—':Number(n).toLocaleString('zh-CN');},

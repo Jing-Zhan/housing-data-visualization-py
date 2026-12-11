@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional
 
 from flask import Flask
 
+from backend.adapters.base import AdapterConfigError
 from backend.repo.case_repo import CaseRepository
 from backend.repo.source_repo import SourceRepository
 from backend.runtime import get_profile
@@ -23,6 +24,10 @@ class DatabaseUnavailable(DataCollectionError):
     """数据库不可用。"""
 
 
+class DemoDataRejected(DataCollectionError):
+    """采集源为 mock 时拒绝写库，避免演示数据污染真实数据（HTTP 409）。"""
+
+
 def collect_once(
     app: Flask,
     source: Optional[str] = None,
@@ -35,20 +40,25 @@ def collect_once(
     污染真实数据（见 docs/13 第 3.3 节）。
 
     数据源运行状态（开始/成功/失败）在内部记录；数据库不可用时抛
-    :class:`DatabaseUnavailable`，采集/入库失败抛 :class:`DataCollectionError`。
+    :class:`DatabaseUnavailable`，采集源为 mock 时抛 :class:`DemoDataRejected`，
+    适配器配置有问题时抛 :class:`AdapterConfigError`，其余采集/入库失败抛
+    :class:`DataCollectionError`。
     """
     from backend.adapters.registry import create_adapter
     from backend.runtime import _adapter_options
 
     source = (source or app.config.get("DATA_SOURCE", "mock")).lower()
     if source == "mock":
-        raise DataCollectionError(
+        raise DemoDataRejected(
             "演示数据不入库：采集源为 mock，请改用 csv 或 crawler 后重试"
         )
     if options is None:
         options = _adapter_options(app, source)
 
-    adapter = create_adapter(get_profile(app), source, **options)
+    try:
+        adapter = create_adapter(get_profile(app), source, **options)
+    except ValueError as exc:
+        raise AdapterConfigError(str(exc)) from exc
     db_config = app.config["DB_CONFIG"]
     case_repo = CaseRepository(db_config)
     source_repo = SourceRepository(db_config)
@@ -67,6 +77,9 @@ def collect_once(
 
     try:
         rows = adapter.fetch()
+    except (ValueError, FileNotFoundError) as exc:
+        source_repo.record_failure(code, f"采集配置有误：{exc}")
+        raise AdapterConfigError(str(exc)) from exc
     except Exception as exc:
         source_repo.record_failure(code, f"采集失败：{exc}")
         raise DataCollectionError(f"采集失败：{exc}") from exc

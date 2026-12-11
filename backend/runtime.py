@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 
 from flask import Flask
 
-from backend.adapters.base import DataSourceAdapter
+from backend.adapters.base import AdapterConfigError, DataSourceAdapter
 from backend.adapters.registry import create_adapter
 from backend.domain.profile import DomainProfile
 
@@ -82,9 +82,21 @@ def get_rows(app: Flask, limit: Optional[int] = None, refresh: bool = False) -> 
         except Exception:
             app.logger.warning("读取数据库失败，回退到适配器数据")
 
-    rows = get_adapter(app).fetch(limit=limit)
+    rows = fetch_from_adapter(app, limit=limit)
     app.extensions[ROWS_KEY] = rows
     return rows
+
+
+def fetch_from_adapter(app: Flask, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    """调用适配器取数，并把配置类异常转成 :class:`AdapterConfigError`。
+
+    适配器在缺少参数或文件不存在时抛 ``ValueError`` / ``FileNotFoundError``，
+    这类问题由配置引起，接口层统一返回 400，与真正的服务端故障区分开。
+    """
+    try:
+        return get_adapter(app).fetch(limit=limit)
+    except (ValueError, FileNotFoundError) as exc:
+        raise AdapterConfigError(str(exc)) from exc
 
 
 def refresh_rows(app: Flask, limit: Optional[int] = None) -> List[Dict[str, Any]]:
