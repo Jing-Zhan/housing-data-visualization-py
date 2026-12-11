@@ -196,6 +196,8 @@ export const filterDefinitions=[
   {key:'priceBucket',title:'总价段',placeholder:'全部总价'},
   {key:'keyword',title:'卖点',placeholder:'全部卖点'}
 ];
+export const UNDISCLOSED = '未披露';
+export const renovationLabel = value => String(value || '').trim() || UNDISCLOSED;
 export function monthBucket(value){return listingMonth(value);}
 export function dayBucket(value){return listingDay(value);}
 export function maxDays(month){
@@ -211,11 +213,11 @@ export function matchesHousing(row,filters){
   const match=(key,value)=>!hasSelection(f,key)||selectedValues(f,key).includes(value);
   return match('department',String(row.department||''))
     &&match('type',String(row.type||''))
-    &&match('gender',String(row.gender||''))
+    &&match('gender',renovationLabel(row.gender))
     &&match('year',listingYear(row))
     &&match('time',monthBucket(row.time))
     &&(!f.date||dayBucket(row.time)===f.date)
-    &&matchesDistributionBin(row.age,f.ageBucket,ageBucket)
+    &&(f.ageBucket===UNDISCLOSED ? houseNumber(row.age)===null : matchesDistributionBin(row.age,f.ageBucket,ageBucket))
     &&matchesDistributionBin(row.height,f.areaBucket,areaBucket)
     &&matchesDistributionBin(row.weight,f.priceBucket,priceBucket)
     &&(!hasSelection(f,'keyword')||selectedValues(f,'keyword').some(word=>String(row.content||'').includes(word)));
@@ -225,7 +227,8 @@ export function optionsForHousing(key,rows,filters){
   if(key==='date'){const months=selectedValues(f,'time');return months.length===1?Array.from({length:maxDays(months[0])},(_,i)=>`${i+1}日`):[];}
   if(key==='year')return [...new Set(rows.map(listingYear).filter(Boolean))].sort();
   if(key==='time')return [...new Set(rows.map(row=>listingMonth(row.time)).filter(Boolean))].sort((a,b)=>parseInt(a,10)-parseInt(b,10));
-  if(key==='ageBucket')return [...new Set(buildDistributionBins(rows,'age','年').map(b=>b.name).concat(f.ageBucket?[f.ageBucket]:[]))];
+  if(key==='gender')return [...new Set(rows.map(row=>renovationLabel(row.gender)))].sort();
+  if(key==='ageBucket')return [...new Set(buildDistributionBins(rows,'age','年').map(b=>b.name).concat(rows.some(row=>houseNumber(row.age)===null)?[UNDISCLOSED]:[],f.ageBucket?[f.ageBucket]:[]))];
   if(key==='areaBucket')return [...new Set(buildDistributionBins(rows,'height','㎡').map(b=>b.name).concat(f.areaBucket?[f.areaBucket]:[]))];
   if(key==='priceBucket')return [...new Set(buildPriceBinsFD(rows).map(b=>b.name).concat(f.priceBucket?[f.priceBucket]:[]))];
   if(key==='keyword')return KEYWORDS.filter(word=>rows.some(r=>String(r.content||'').includes(word)) || selectedValues(f,'keyword').includes(word));
@@ -235,7 +238,7 @@ export function serverParams(filters){
   const f=filters||{}; const p={};
   ['department','type','gender'].forEach(key=>{
     const values=selectedValues(f,key);
-    if(values.length===1)p[key]=values[0];
+    if(values.length===1 && (key!=='gender' || values[0]!==UNDISCLOSED))p[key]=values[0];
   });
   const months=selectedValues(f,'time');
   if(months.length===1){
@@ -245,7 +248,8 @@ export function serverParams(filters){
   return p;
 }
 export function hasClientFilters(f){
-  return ['year','ageBucket','areaBucket','priceBucket','keyword'].some(key=>hasSelection(f,key))
+  return selectedValues(f,'gender').includes(UNDISCLOSED)
+    || ['year','ageBucket','areaBucket','priceBucket','keyword'].some(key=>hasSelection(f,key))
     || ['department','type','gender','time'].some(key=>selectedValues(f,key).length>1);
 }
 export function normalizedQuery(query){
@@ -278,7 +282,7 @@ export function housingFacetOptions(key, rows, filters) {
   const numeric = {ageBucket:'age', areaBucket:'height', priceBucket:'weight'};
   const options = optionsForHousing(key, numeric[key] && base.length ? base : rows, filters);
   const values = [...new Set([...options, ...selected])];
-  const getters = {year:listingYear, time:row=>listingMonth(row.time), date:row=>listingDay(row.time)};
+  const getters = {year:listingYear, time:row=>listingMonth(row.time), gender:row=>renovationLabel(row.gender), date:row=>listingDay(row.time)};
   const getter = getters[key] || (row=>String(row[key] || ''));
   const counts = new Map();
   if (!numeric[key] && key !== 'keyword') {
@@ -289,10 +293,11 @@ export function housingFacetOptions(key, rows, filters) {
   }
   return values.flatMap(value => {
     let count = counts.get(value) || 0;
-    if (numeric[key]) count = base.filter(row=>matchesDistributionBin(row[numeric[key]],value,
+    if (key==='ageBucket' && value===UNDISCLOSED) count = base.filter(row=>houseNumber(row.age)===null).length;
+    else if (numeric[key]) count = base.filter(row=>matchesDistributionBin(row[numeric[key]],value,
       {ageBucket,areaBucket,priceBucket}[key])).length;
     if (key === 'keyword') count = base.filter(row=>String(row.content||'').includes(value)).length;
-    if (!count && !selected.includes(value) && ['year','time','date'].includes(key)) return [];
+    if (!count && !selected.includes(value) && ['year','time','date','ageBucket'].includes(key)) return [];
     return [{value,count,disabled:!count&&!selected.includes(value)}];
   });
 }

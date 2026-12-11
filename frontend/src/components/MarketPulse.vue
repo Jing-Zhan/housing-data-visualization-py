@@ -1,9 +1,9 @@
 <template>
-  <section class="market-pulse bi-panel" :class="{'market-online':view==='online'}" aria-label="市场追踪">
+  <section id="market-monthly-trend" class="market-pulse bi-panel" :class="{'market-online':view==='online'}" aria-label="市场追踪">
     <header class="market-heading">
       <h2>市场追踪</h2>
       <div class="market-switch" role="group" aria-label="市场追踪数据">
-        <button type="button" class="bi-button" :aria-pressed="view==='online'" @click="view='online'">新发现挂牌</button>
+        <button type="button" class="bi-button" :aria-pressed="view==='online'" @click="view='online'">月度趋势</button>
         <button type="button" class="bi-button" :aria-pressed="view==='history'" @click="view='history'">历史成交走势</button>
       </div>
     </header>
@@ -15,10 +15,8 @@
         <span v-if="newSinceOpen" class="new-count" role="status">本次打开后新增 <strong>{{newSinceOpen}} 套</strong></span>
         <span v-if="activity.startedAt">追踪起点 <strong>{{activity.startedAt.slice(0,10)}}</strong></span>
       </div>
-      <label class="market-select">统计粒度
-        <select v-model="period"><option value="daily">按日</option><option value="monthly">按月</option></select>
-      </label>
-      <p class="market-note">首次发现时间来自本站采集记录。首批包含当时已挂牌的房源。</p>
+      <p class="market-note">历史成交用灰紫柱（左轴），平台首次采集用亮橙柱（右轴）。空白月份代表缺少记录，两类套数各自统计。</p>
+      <p v-if="historyError" class="market-note" role="status">{{historyError}} <button type="button" class="bi-button" @click="loadHistory">重试</button></p>
     </template>
     <template v-else>
       <label v-if="history" class="market-select">成交区域
@@ -30,20 +28,20 @@
     </template>
 
     <div v-if="series.length" :key="view" ref="chart" class="market-chart" role="img"
-      :aria-label="view==='history'?'历史月度成交套数与单价中位数':'首次发现挂牌套数'"></div>
+      :aria-label="view==='history'?'历史月度成交套数与单价中位数':'历史成交与平台首次采集月度对照'"></div>
     <p v-if="chartError" class="market-note" role="status">{{chartError}}</p>
-    <details v-if="view==='history' && series.length" :open="!!chartError" class="history-values">
+    <details v-if="series.length" :open="!!chartError" class="history-values">
       <summary>查看月度数据</summary>
       <div class="history-table">
         <table>
-          <thead><tr><th scope="col">月份</th><th scope="col">成交样本（套）</th><th scope="col">单价中位数（元/㎡）</th></tr></thead>
+          <thead><tr><th scope="col">月份</th><th scope="col">历史成交（套）</th><th scope="col">{{view==='history'?'单价中位数（元/㎡）':'平台首次采集（套）'}}</th></tr></thead>
           <tbody><tr v-for="item in series" :key="item.period">
-            <th scope="row">{{item.period}}</th><td>{{money(item.count)}}</td><td>{{money(item.unitPrice)}}</td>
+            <th scope="row">{{item.period}}</th><td>{{money(item.count)}}</td><td>{{money(view==='history'?item.unitPrice:item.observed)}}</td>
           </tr></tbody>
         </table>
       </div>
     </details>
-    <p v-if="!series.length" class="market-note" role="status">{{view==='history' ? (historyError || '正在加载历史走势…') : '暂无成功采集记录。'}}</p>
+    <p v-if="!series.length" class="market-note" role="status">{{historyError || '正在加载月度记录…'}}</p>
 
     <div v-if="view==='online' && activity && activity.recent.length" class="recent-list">
       <h3>最近首次发现</h3>
@@ -64,18 +62,19 @@
 
 <script>
 import * as echarts from 'echarts';
+import {alignMonthlyMarketTrend} from '../utils/monthlyMarketTrend';
 import {getHistoricalTrend} from '../api/housing';
 
 export default {
   props:{activity:{type:Object,default:null}},
-  data(){return {view:'online', period:'daily', district:'全市样本', history:null, historyError:'', chartError:'', baselineCount:null};},
+  data(){return {view:'online', district:'全市样本', history:null, historyLoading:false, historyError:'', chartError:'', baselineCount:null};},
   computed:{
     newSinceOpen(){return this.activity && this.baselineCount!==null ? Math.max(0,(this.activity.discoveredCount || 0)-this.baselineCount) : 0;},
     districts(){
       return this.history ? ['全市样本',...Object.keys(this.history.series).filter(name=>name!=='全市样本')] : [];
     },
     series(){
-      if(this.view==='online') return this.activity?.[this.period] || [];
+      if(this.view==='online') return alignMonthlyMarketTrend(this.history?.series['全市样本'] || [],this.activity?.monthly || []);
       if(!this.history) return [];
       const selected=this.history.series[this.district] || [];
       if(this.district==='全市样本') return selected;
@@ -93,6 +92,7 @@ export default {
   },
   mounted(){
     this.queueChart();
+    this.loadHistory();
     window.addEventListener('housing-theme-change',this.queueChart);
   },
   beforeDestroy(){
@@ -104,9 +104,12 @@ export default {
       return value===null || value===undefined || value==='' ? '—' : Number(value).toLocaleString('zh-CN');
     },
     async loadHistory(){
+      if (this.historyLoading) return;
+      this.historyLoading=true;
       this.historyError='';
       try { this.history=await getHistoricalTrend(); }
       catch(error){this.historyError=error.message;}
+      finally{this.historyLoading=false;}
     },
     queueChart(){this.$nextTick(this.renderChart);},
     disposeChart(){
@@ -146,7 +149,8 @@ export default {
       const dark=document.documentElement.getAttribute('data-theme')==='dark';
       const ink=dark?'#d4cde8':'#514b67';
       const axisLabel={color:ink};
-      const volume=historical?'成交样本（套）':'首次发现（套）';
+      const volume='历史成交（套）';
+      const firstCapture='平台首次采集（套）';
       const periods=this.series.map(item=>item.period);
       const zoom=periods.length>16;
       this._chart.setOption({
@@ -156,12 +160,13 @@ export default {
         grid:{top:48,bottom:zoom?54:20,left:14,right:14,containLabel:true},
         tooltip:{trigger:'axis',renderMode:'richText'},
         xAxis:{type:'category',data:periods,axisLabel:{...axisLabel,hideOverlap:true}},
-        yAxis:[{type:'value',name:'套',minInterval:1,axisLabel,nameTextStyle:{color:ink}},
-          ...(historical?[{type:'value',name:'元/㎡',axisLabel,nameTextStyle:{color:ink},splitLine:{show:false}}]:[])],
+        yAxis:[{type:'value',name:historical?'套':'成交（套）',minInterval:1,axisLabel,nameTextStyle:{color:ink}},
+          {type:'value',name:historical?'元/㎡':'采集（套）',minInterval:1,axisLabel,nameTextStyle:{color:ink},splitLine:{show:false}}],
         dataZoom:zoom?[{type:'slider',bottom:5,height:20,textStyle:{color:ink}},{type:'inside',zoomOnMouseWheel:false}]:[],
         series:[
-          {type:'bar',name:volume,data:this.series.map(item=>item.count),barMaxWidth:36,itemStyle:{color:'#9180db'}},
-          ...(historical?[{type:'line',yAxisIndex:1,name:'成交单价中位数',data:this.series.map(item=>item.unitPrice),showSymbol:false,itemStyle:{color:dark?'#f4b794':'#a94932'}}]:[])
+          {type:'bar',name:volume,data:this.series.map(item=>item.count),barMaxWidth:36,itemStyle:{color:historical?'#9180db':'#8d87a5'}},
+          historical ? {type:'line',yAxisIndex:1,name:'成交单价中位数',data:this.series.map(item=>item.unitPrice),showSymbol:false,itemStyle:{color:dark?'#f4b794':'#a94932'}}
+            : {type:'bar',yAxisIndex:1,name:firstCapture,data:this.series.map(item=>item.observed),barMinWidth:5,barMaxWidth:30,itemStyle:{color:'#ffad52'}}
         ]
       },{replaceMerge:'dataZoom'});
     }
