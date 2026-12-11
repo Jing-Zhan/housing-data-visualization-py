@@ -1,428 +1,990 @@
 <template>
   <section class="dashboard">
-    <div class="bi-pagehead">
-      <div><h1>二手房市场总览</h1><p>在售房源、区域分布与挂牌价格概况</p></div>
-      <span class="bi-pill">{{ loading ? '正在同步房源…' : (complete ? '当前数据已加载' : '样本分析模式') }}</span>
-    </div>
-
-    <div class="stats">
-      <div v-for="stat in stats" :key="stat.name" class="stat bi-panel">
-        <div class="stat-top"><span>{{stat.name}}</span><span class="stat-glyph">{{stat.icon}}</span></div>
-        <strong>{{stat.value}}</strong><small>{{stat.note}}</small>
-      </div>
-    </div>
-
-    <div class="filters bi-panel">
-      <div class="filter-heading"><strong>筛选条件</strong><small>选择后同步更新图表与房源预览</small></div>
-      <div class="filter-body">
-        <label v-for="f in filterDefs" :key="f.key"><span>{{fieldLabel(f)}}</span>
-          <select v-model="filters[f.key]" class="bi-field">
-            <option value="">全部{{fieldLabel(f)}}</option>
-            <option v-for="item in optionsFor(f.key)" :key="item" :value="item">{{item}}</option>
-          </select>
-        </label>
-        <button class="bi-button" @click="resetFilters">重置</button>
-        <button class="bi-button primary" @click="openHouses">查看明细</button>
-      </div>
-      <div class="data-progress">
-        <span>{{ error ? '数据加载失败：'+error : `已读取 ${rows.length.toLocaleString('zh-CN')} / ${total.toLocaleString('zh-CN')} 条房源${complete?'':'，图表为已加载样本统计'}` }}</span>
-        <button @click="load" :disabled="loading" class="text-btn">刷新数据</button>
-      </div>
-    </div>
-
-    <div v-if="error" class="alert bi-panel" role="alert">{{error}}。请检查 Flask 是否运行以及 /api 代理配置。</div>
-
-    <div v-if="loading && !filtered.length && !error" class="state-panel bi-panel" role="status">
-      <div class="state-mark loading-mark">◌</div>
-      <h2>正在读取房源数据</h2>
-      <p>正在与 Flask 接口同步，请稍候…</p>
-    </div>
-
-    <div v-else-if="!error && !filtered.length" class="state-panel bi-panel" role="status">
-      <div class="state-mark">⌕</div>
-      <h2>{{ rows.length ? (complete ? '没有符合条件的房源' : '当前已加载样本没有匹配房源') : '暂无房源数据' }}</h2>
-      <p>{{ rows.length ? '当前已加载房源中没有匹配此筛选条件的记录。调整筛选条件后，九张图表会自动恢复。' : '接口暂时没有返回可展示的房源，可尝试刷新或检查数据源。' }}</p>
-      <div class="state-actions">
-        <button class="bi-button primary" type="button" @click="resetFilters">清除筛选条件</button>
-        <button class="bi-button" type="button" :disabled="loading" @click="load">刷新数据</button>
-      </div>
-    </div>
-
-    <template v-if="filtered.length && !error">
-      <div class="section-heading">
-        <div><h2>市场数据分析</h2><p>九组统计图表 · {{filtered.length.toLocaleString('zh-CN')}} 条当前匹配记录</p></div>
-        <span class="section-hint">{{ focusedId ? '聚焦视图 · 点击大图标题可恢复' : '点击任意图表标题放大' }} · {{complete?'完整数据':'样本数据'}}</span>
-      </div>
-      <div class="chart-scroll" ref="chartScroll">
-        <div class="chart-grid" :class="{ 'is-expanded': !!focusedId }" ref="chartGrid">
-          <article v-for="(chart, index) in displayCharts" :key="chart.id"
-            class="chart-card bi-panel" :class="{ 'is-focus': focusedId === chart.id }"
-            :style="chartPlacement(index)" :data-card-id="chart.id">
-            <div class="chart-head">
-              <button class="chart-title" type="button" :aria-pressed="focusedId === chart.id"
-                :aria-label="focusedId === chart.id ? '还原' + chartTitle(chart) : '放大' + chartTitle(chart)"
-                :title="focusedId === chart.id ? '点击还原九宫格' : '点击聚焦此图表'"
-                @click="toggleChart(chart.id)">
-                <span>{{chartTitle(chart)}}</span>
-                <span class="focus-icon" aria-hidden="true">{{ focusedId === chart.id ? '↙' : '↗' }}</span>
-              </button>
-              <span class="chart-unit">{{chart.note}}</span>
+    <section class="dashboard-console bi-panel" aria-label="市场指标和操作">
+      <div class="kpi-deck" :class="{'filters-open':filterOpen}">
+        <button type="button" class="stat kpi-action filter-trigger" :class="{'is-active':filterOpen}"
+          :aria-expanded="String(filterOpen)" aria-controls="home-filter-panel" @click="toggleFilters">
+          <div class="stat-top"><span>筛选条件</span><span class="stat-glyph">☷</span></div>
+          <div class="stat-inline filter-main" :class="{'has-selection':analysisFilterCount,'many-selection':analysisFilterCount>=6}">
+            <strong v-if="!analysisFilterCount">全部</strong>
+            <div v-else class="filter-selection-grid" aria-label="当前已选筛选条件">
+              <span v-for="f in selectedFilters" :key="f.key" class="filter-selection-item" :title="selectedValues(filters,f.key).join('、')">{{ filterLabel(filters,f.key) }}</span>
             </div>
-            <div class="chart-body">
-              <div class="chart-canvas" :data-chart-id="chart.id" ref="chartEls"></div>
-            </div>
-          </article>
+          </div>
+        </button>
+        <div v-for="(stat,i) in stats.slice(1,3)" :key="stat.name" class="stat" :class="'stat-'+(i+1)">
+          <div class="stat-top"><span>{{ stat.name }}</span><span class="stat-glyph">{{ stat.icon }}</span></div>
+          <div class="stat-inline metric-stack"><strong>{{ stat.value }}</strong><small>{{ stat.note }}</small></div>
         </div>
-      </div>
+        <button type="button" class="stat kpi-action preview-trigger" :class="{'is-active':previewOpen}"
+          :aria-expanded="String(previewOpen)" aria-controls="home-preview-panel" @click="togglePreview">
+          <div class="stat-top"><span>匹配房源</span><span class="stat-glyph">▤</span></div>
+          <div class="stat-inline metric-stack"><strong>{{ filtered.length.toLocaleString('zh-CN') }} / {{ total.toLocaleString('zh-CN') }}</strong><small>匹配 / 总量</small></div>
+        </button>
 
-      <article class="preview bi-panel">
-        <div class="preview-head"><div><h2>房源预览</h2><p>与当前筛选条件联动，点击“查看全部”进入明细查询</p></div>
-          <button class="bi-button" @click="openHouses">查看全部房源</button></div>
-        <div class="table-scroll"><table><thead><tr><th>区域</th><th>小区</th><th>户型</th><th>装修</th><th>面积</th><th>挂牌总价</th><th>挂牌日期</th></tr></thead>
-          <tbody><tr v-for="(r,i) in filtered.slice(0,6)" :key="i">
-            <td>{{r.department||'—'}}</td><td>{{r.docHospital||'—'}}</td><td>{{r.type||'—'}}</td>
-            <td>{{r.gender||'—'}}</td><td>{{number(r.height,'㎡')}}</td>
-            <td class="price">{{number(r.weight,'万')}}</td><td>{{r.time||'—'}}</td>
-          </tr></tbody>
-        </table></div>
-      </article>
-    </template>
+        <transition name="filter-unfold">
+          <div v-if="filterOpen" id="home-filter-panel" class="filter-expanded" role="region" aria-label="筛选条件">
+            <div class="filter-expanded-title">
+              <b>筛选房源</b>
+              <span>已读取 {{ rows.length }} / {{ total }} 套<span v-if="!complete && rows.length"> · 样本</span></span>
+              <button type="button" class="filter-close" @click="closeFilters" aria-label="收起筛选">收起 ×</button>
+            </div>
+            <div class="filter-expanded-controls">
+              <div v-for="f in filterDefs" :key="f.key" class="inline-filter multi-field">
+                <template v-if="isMultiKey(f.key)">
+                  <button type="button" class="bi-field multi-trigger" :aria-expanded="openMulti===f.key?'true':'false'"
+                    @click="openMulti=openMulti===f.key?'':f.key">{{ filterLabel(draftFilters,f.key) || f.placeholder }} <svg class="filter-select-chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                <path d="m3.5 6 4.5 4 4.5-4" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg></button>
+                  <div v-if="openMulti===f.key" class="multi-popover" role="group" :aria-label="f.title">
+                    <label v-for="item in panelOptions(f.key)" :key="item.value" class="multi-option">
+                      <input type="checkbox" :checked="selectedValues(draftFilters,f.key).includes(item.value)"
+                        :disabled="item.disabled" @change="setDraftChoice(f.key,item.value)">
+                      <span>{{f.key==='year'?item.value+'年':item.value}} <small>{{item.count}} 套</small></span>
+                    </label>
+                    <button type="button" class="multi-done" @click="openMulti=''">完成</button>
+                  </div>
+                </template>
+                <select v-else v-model="draftFilters[f.key]" class="bi-field"
+                  :disabled="f.key==='date' && selectedValues(draftFilters,'time').length!==1"
+                  :aria-label="f.placeholder" @change="onFilterChange(f.key)">
+                  <option value="">{{f.key==='date'&&selectedValues(draftFilters,'time').length!==1?'先选一个月份':f.placeholder}}</option>
+                  <option v-for="item in panelOptions(f.key)" :key="item.value" :value="item.value" :disabled="item.disabled">{{item.value}}（{{item.count}} 套）</option>
+                </select>
+              </div>
+            </div>
+            <div class="filter-expanded-actions">
+              <button type="button" class="bi-button" :disabled="loading" @click="load">↻ 刷新</button>
+              <button type="button" class="bi-button" @click="resetDraftFilters">重置</button>
+              <button type="button" class="bi-button primary" @click="applyFilters">应用筛选 ✓</button>
+            </div>
+          </div>
+        </transition>
+      </div>
+      <div v-if="!complete && rows.length" class="sample-note">分析结果基于已读取的 {{ rows.length }} 条房源，尚未覆盖完整数据库。</div>
+    </section>
+
+    <div v-if="error" class="alert bi-panel" role="alert">{{ error }}。请检查 Flask 是否运行以及 /api 代理配置。</div>
+    <div v-if="loading && !rows.length && !error" class="state-panel bi-panel" role="status">
+      <div class="state-mark loading-mark">◌</div><h2>正在读取房源数据</h2>
+    </div>
+    <div v-else-if="!error" class="analysis-stage">
+      <div class="analysis-behind" :class="{'is-covered':previewOpen}" :aria-hidden="previewOpen ? 'true' : 'false'">
+        <HousingInsightBoard :rows="rows" :filters="filters" :complete="complete" :price-bin-definitions="priceBinDefinitions" :brush-ranges="brushRanges"
+          @toggle-filter="toggleFilter" @clear-analysis-filters="clearAnalysisFilters" />
+      </div>
+      <transition name="preview-slide" @after-enter="refreshChartSizes" @after-leave="refreshChartSizes">
+        <article v-if="previewOpen" id="home-preview-panel" class="preview-overlay bi-panel" role="region" aria-label="匹配房源预览">
+          <div class="preview-head">
+            <div><h2>匹配房源 <span>{{ filtered.length.toLocaleString('zh-CN') }} / {{ total.toLocaleString('zh-CN') }} 套</span></h2>
+              <p>查看当前筛选下的房源</p></div>
+            <div class="preview-actions">
+              <button type="button" class="bi-button primary" @click="openHouses">查看全部房源 →</button>
+              <button type="button" class="bi-button" @click="togglePreview">返回分析图表</button>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table><thead><tr><th>区域</th><th>小区</th><th>户型</th><th>装修</th><th>面积</th><th>挂牌总价</th><th>挂牌日期</th><th>详情</th></tr></thead>
+              <tbody v-if="filtered.length">
+                <tr v-for="(r,i) in filtered.slice(0,30)" :key="r.id || i">
+                  <td>{{ r.department || '—' }}</td><td>{{ r.docHospital || '—' }}</td>
+                  <td>{{ r.type || '—' }}</td><td>{{ r.gender || '—' }}</td>
+                  <td>{{ number(r.height,'㎡') }}</td><td class="price">{{ number(r.weight,'万') }}</td>
+                  <td>{{ r.time || '—' }}</td>
+                  <td><router-link :to="detailRoute(r,i)" class="detail-link" @click.native="rememberHouse(r,i)">查看详情</router-link></td>
+                </tr>
+              </tbody>
+              <tbody v-else><tr><td colspan="8" class="empty">当前条件下暂无匹配房源。可以返回筛选条件重新选择。</td></tr></tbody>
+            </table>
+          </div>
+          <p v-if="filtered.length>30" class="preview-tip">预览前 30 条；完整记录请进入房源明细页。</p>
+        </article>
+      </transition>
+    </div>
   </section>
 </template>
 
 <script>
-import * as echarts from 'echarts';
-import {getChartRows,getOverview,getProfile,houseNumber} from '../api/housing';
+import HousingInsightBoard from '../components/HousingInsightBoard.vue';
+import { getChartRows, getOverview, getProfile, houseNumber } from '../api/housing';
+import { BLANK_FILTERS, filterDefinitions, cloneFilters, serializeFilters, filtersEqual, isMultiKey, selectedValues, hasSelection, toggleSelection, filterLabel, optionsForHousing, normalizedQuery, matchesHousing, withoutDimension, rowsWithoutDimension, buildPriceBinsFD, numericExtent, priceRangeDrift, distributionSelectionRange } from '../utils/housingFilters';
 
-const PURPLE='#7668df',MINT='#19bea2';
-const COLORS=['#7668df','#19bea2','#f0a548','#4f98df','#e57798','#9b79d6','#63b6bd','#d58f54','#70ad73'];
-const numberGroups=(rows,key,fn)=>(rows.reduce((acc,r)=>{
-  const k=fn ? fn(houseNumber(r[key]),r) : (r[key]||'未注明');
-  if(k!==null){const v=String(k);acc[v]=(acc[v]||0)+1;}return acc;
-},{}));
-const items=o=>Object.keys(o).map(name=>({name,value:o[name]})).sort((a,b)=>b.value-a.value);
-const bins=(n,edges,labels)=>{
-  if(n===null)return null;
-  for(let i=0;i<edges.length;i++)if(n<edges[i])return labels[i];
-  return labels[labels.length-1];
-};
-function baseAxis(){
-  return {
-    grid:{left:52,right:15,top:20,bottom:48,containLabel:false},
-    tooltip:{trigger:'axis',axisPointer:{type:'shadow'}},
-    xAxis:{type:'category',axisLabel:{color:'#8993a8',fontSize:11,interval:0,rotate:18},axisLine:{lineStyle:{color:'#e5e9f2'}},axisTick:{show:false}},
-    yAxis:{type:'value',axisLabel:{color:'#8993a8',fontSize:11},axisLine:{show:false},splitLine:{lineStyle:{color:'#eef0f6'}}},
-    color:COLORS
-  };
-}
 export default {
-  name:'HousingDashboard',
-  data(){return {
-    rows:[],total:0,complete:false,loading:false,error:'',
-    overview:null,profile:null,chartsInstances:{},focusedId:null,activeAnimations:[],
-    filters:{department:'',type:'',gender:'',time:''},
-    filterDefs:[{key:'department',name:'区域'},{key:'type',name:'户型'},
-      {key:'gender',name:'装修'},{key:'time',name:'挂牌日期'}],
-    charts:[
-      {id:'region',title:'区域房源分布',note:'单位：套'},
-      {id:'layout',title:'户型分布',note:'单位：套'},
-      {id:'decoration',title:'装修类型占比',note:'单位：套'},
-      {id:'age',title:'房龄分布',note:'单位：年'},
-      {id:'area',title:'建筑面积分布',note:'单位：㎡'},
-      {id:'price',title:'挂牌总价分布',note:'单位：万元'},
-      {id:'time',title:'挂牌日期统计',note:'按月汇总'},
-      {id:'unitprice',title:'区域平均挂牌总价',note:'单位：万元/套'},
-      {id:'words',title:'房源描述高频词',note:'关键词统计'}
-    ]
-  };},
-  computed:{
-    displayCharts(){
-      if(!this.focusedId)return this.charts;
-      const focus=this.charts.find(c=>c.id===this.focusedId);
-      return focus ? [focus,...this.charts.filter(c=>c.id!==this.focusedId)] : this.charts;
+  name: 'HousingDashboard',
+  components: { HousingInsightBoard },
+  data() {
+    return {
+      rows: [],
+      total: 0,
+      complete: false,
+      loading: false,
+      error: '',
+      filterOpen: false,
+      previewOpen: false,
+      overview: null,
+      profile: null,
+      filters: cloneFilters(BLANK_FILTERS),
+      brushRanges: {areaBucket:null,ageBucket:null,priceBucket:null},
+      draftFilters: cloneFilters(BLANK_FILTERS),
+      openMulti:'',
+      filterDefs: filterDefinitions
+    };
+  },
+  computed: {
+    priceBinDefinitions() {
+      const rows=rowsWithoutDimension(this.rows,this.filters,'priceBucket');
+      // Freeze the price axis for as long as its own brush is active.
+      if(this.filters.priceBucket && this._priceBinsMemo)return this._priceBinsMemo.bins;
+      const extent=numericExtent(rows,'weight');
+      if(!extent)return this._priceBinsMemo?this._priceBinsMemo.bins:[];
+      if(this._priceBinsMemo && extent.min>=this._priceBinsMemo.bins[0].min && priceRangeDrift(this._priceBinsMemo.extent,extent)<.25)
+        return this._priceBinsMemo.bins;
+      const bins=buildPriceBinsFD(rows);
+      this._priceBinsMemo={extent,bins};
+      return bins;
     },
-    filtered(){
-      return this.rows.filter(row=>Object.keys(this.filters).every(k=>
-        !this.filters[k] || String(row[k]||'')===this.filters[k]));
+    filtered() {
+      return this.rows.filter((row) => matchesHousing(row, this.filters));
     },
-    stats(){
-      const r=this.filtered;
-      const prices=r.map(x=>houseNumber(x.weight)).filter(x=>x!==null);
-      const areas=r.map(x=>houseNumber(x.height)).filter(x=>x!==null);
-      const average=arr=>arr.length?(arr.reduce((a,b)=>a+b,0)/arr.length).toFixed(1):'—';
-      const allSelected=Object.values(this.filters).every(v=>!v);
-      const k=this.overview&&this.overview.kpi;
-      // Use the same source for the displayed count as the charts, and clearly
-      // label sample statistics while background loading is in progress.
+    analysisFilterCount() {
+      return Object.keys(BLANK_FILTERS).filter(key=>hasSelection(this.filters,key)).length;
+    },
+    selectedFilters() {
+      return this.filterDefs.filter(f=>hasSelection(this.filters,f.key));
+    },
+    filterSummary() {
+      return this.selectedFilters.length ? this.selectedFilters.map(f=>filterLabel(this.filters,f.key)).join(' · ') : '全部';
+    },
+    stats() {
+      const prices = this.filtered.map((x) => houseNumber(x.weight)).filter((x) => x !== null);
+      const areas = this.filtered.map((x) => houseNumber(x.height)).filter((x) => x !== null);
+      const average = (arr) => (arr.length ? (arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1) : '—');
+      const totalCount = (this.overview && this.overview.kpi && typeof this.overview.kpi.total === 'number')
+        ? this.overview.kpi.total
+        : this.total;
       return [
-        {name:'匹配房源',value:r.length.toLocaleString('zh-CN'),note:this.complete?'当前筛选结果':'已加载样本中的匹配数',icon:'⌂'},
-        {name:'挂牌均价',value:average(prices),note:'万元 / 套'+(!this.complete?' · 样本':''),icon:'¥'},
-        {name:'平均面积',value:average(areas),note:'平方米 / 套'+(!this.complete?' · 样本':''),icon:'▣'},
-        {name:'房源总量',value:(allSelected&&k&&typeof k.total==='number'?k.total:this.total).toLocaleString('zh-CN'),note:'后端返回的数据总量',icon:'▤'}
+        { name: '匹配房源', value: this.filtered.length.toLocaleString('zh-CN'), note: '当前筛选结果', icon: '⌂' },
+        { name: '挂牌均价', value: average(prices), note: '万元 / 套', icon: '¥' },
+        { name: '平均面积', value: average(areas), note: '平方米 / 套', icon: '▣' },
+        { name: '房源总量', value: totalCount.toLocaleString('zh-CN'), note: '后端返回的数据总量', icon: '▤' }
       ];
     }
   },
-  watch:{
-    filtered(){
-      this.$nextTick(()=>{
-        if(!this.filtered.length || this.error) this.disposeCharts();
-        else this.renderCharts();
-      });
+  watch: {
+    '$route.query': {
+      deep: true,
+      handler(query) {
+        const next=normalizedQuery(query||{});
+        if(filtersEqual(next,this.filters))return;
+        this.syncBrushRanges(next);
+        this.filters=next;
+        this.draftFilters=cloneFilters(next);
+      }
     },
-    error(value){
-      if(value)this.$nextTick(this.disposeCharts);
+    filters: {
+      deep: true,
+      handler(value) {
+        const query=serializeFilters(value);
+        if(JSON.stringify(query)===JSON.stringify(serializeFilters(normalizedQuery(this.$route.query||{}))))return;
+        this.$router.replace({path:'/',query}).catch(()=>{});
+      }
     }
   },
-  mounted(){
+  mounted() {
+    this.filters=normalizedQuery(this.$route.query || {});
+    this.syncBrushRanges(this.filters);
+    this.draftFilters=cloneFilters(this.filters);
     this.load();
-    this.resizeHandler=()=>this.resizeCharts();
-    window.addEventListener('resize',this.resizeHandler);
   },
-  beforeDestroy(){
-    window.removeEventListener('resize',this.resizeHandler);
-    this.activeAnimations.forEach(a=>a.cancel());
-    this.disposeCharts();
-  },
-  methods:{
-    disposeCharts(){
-      Object.keys(this.chartsInstances).forEach(id=>{
-        const chart=this.chartsInstances[id];
-        if(chart && !chart.isDisposed())chart.dispose();
-      });
-      this.chartsInstances={};
+  methods: {
+    isMultiKey,selectedValues,filterLabel,
+    setDraftChoice(key,value){
+      this.draftFilters=toggleSelection(this.draftFilters,key,value);
     },
-    chartPlacement(index){
-      if(!this.focusedId)return {};
-      // 五列 x 四行：主图占左上 4x3，右侧 4 格、底部 5 格，右下角共用。
-      if(index===0)return {gridColumn:'1 / span 4',gridRow:'1 / span 3'};
-      if(index<=3)return {gridColumn:'5',gridRow:String(index)};
-      if(index<=7)return {gridColumn:String(index-3),gridRow:'4'};
-      return {gridColumn:'5',gridRow:'4'};
+    matchRow(row,filters) { return matchesHousing(row,filters); },
+    syncBrushRanges(filters){
+      // Numeric intervals are the authoritative brush selection state; labels
+      // remain for compatible URLs, form values and cross-page filtering.
+      this.brushRanges={
+        areaBucket:distributionSelectionRange(filters.areaBucket),
+        ageBucket:distributionSelectionRange(filters.ageBucket),
+        priceBucket:distributionSelectionRange(filters.priceBucket)
+      };
     },
-    resizeCharts(){
-      Object.keys(this.chartsInstances).forEach(id=>{
-        const chart=this.chartsInstances[id];
-        if(chart && !chart.isDisposed())chart.resize();
-      });
+    optionsFor(key) { return optionsForHousing(key,this.rows,this.filters); },
+    number(v, unit) {
+      const n = houseNumber(v);
+      return n === null ? '—' : `${n} ${unit}`;
     },
-    toggleChart(id){
-      const grid=this.$refs.chartGrid;
-      if(!grid)return;
-      // 记录切换前位置，切换后根据新位置进行 FLIP 动画。
-      this.activeAnimations.forEach(a=>a.cancel());
-      this.activeAnimations=[];
-      const before={};
-      grid.querySelectorAll('[data-card-id]').forEach(el=>{
-        before[el.dataset.cardId]=el.getBoundingClientRect();
-      });
-      this.focusedId=this.focusedId===id ? null : id;
-      this.$nextTick(()=>{
-        const nextGrid=this.$refs.chartGrid;
-        if(!nextGrid)return;
-        this.resizeCharts();
-        const reduce=window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if(reduce || !Element.prototype.animate){this.resizeCharts();return;}
-        nextGrid.querySelectorAll('[data-card-id]').forEach(el=>{
-          const prev=before[el.dataset.cardId];
-          if(!prev)return;
-          const now=el.getBoundingClientRect();
-          if(!now.width || !now.height)return;
-          const dx=prev.left-now.left, dy=prev.top-now.top;
-          const sx=prev.width/now.width, sy=prev.height/now.height;
-          if(Math.abs(dx)+Math.abs(dy)+Math.abs(sx-1)+Math.abs(sy-1)<.01)return;
-          const animation=el.animate([
-            {transform:`translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`,opacity:.88},
-            {transform:'translate(0, 0) scale(1, 1)',opacity:1}
-          ],{duration:680,easing:'cubic-bezier(.22,1,.36,1)'});
-          this.activeAnimations.push(animation);
-          animation.onfinish=()=>{this.resizeCharts();};
-        });
+    toggleFilters() {
+      if(!this.filterOpen)this.draftFilters=cloneFilters(this.filters);
+      this.filterOpen=!this.filterOpen;
+    },
+    closeFilters(){this.draftFilters=cloneFilters(this.filters);this.filterOpen=false;this.openMulti='';},
+    resetDraftFilters(){this.draftFilters=cloneFilters(BLANK_FILTERS);this.applyFilters();},
+    applyFilters(){this.syncBrushRanges(this.draftFilters);this.filters=cloneFilters(this.draftFilters);this.filterOpen=false;this.openMulti='';},
+    panelOptions(key){
+      const own=withoutDimension(this.draftFilters,key);
+      const base=rowsWithoutDimension(this.rows,this.draftFilters,key);
+      const histogram=['ageBucket','areaBucket','priceBucket'].includes(key);
+      let options=optionsForHousing(key,histogram?base:this.rows,this.draftFilters);
+      if(histogram && !base.length)options=optionsForHousing(key,this.rows,this.draftFilters);
+      options=[...new Set(options.concat(selectedValues(this.draftFilters,key)))];
+      // Preserve selected options even when the cascade turns them into a zero.
+      return options.map(value=>{
+        const next={...own,[key]:isMultiKey(key)?[value]:value};
+        const count=this.rows.filter(row=>matchesHousing(row,next)).length;
+        return {value,count,disabled:count===0 && !selectedValues(this.draftFilters,key).includes(value)};
       });
     },
-    fieldLabel(def){
-      const meta=this.profile && this.profile.fields;
-      if(Array.isArray(meta)){
-        const f=meta.find(item=>item.key===def.key);
-        if(f&&f.label)return f.label;
-      }
-      return def.name;
+    togglePreview() {
+      this.previewOpen = !this.previewOpen;
+      this.$nextTick(this.refreshChartSizes);
     },
-    chartTitle(chart){
-      const map={region:'ring',layout:'type',decoration:'split',age:'age',words:'word'};
-      const names=this.profile && this.profile.charts;
-      return (names && map[chart.id] && names[map[chart.id]]) || chart.title;
+    refreshChartSizes() {
+      window.dispatchEvent(new Event('resize'));
     },
-    optionsFor(k){return [...new Set(this.rows.map(r=>String(r[k]||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-CN'));},
-    number(v,unit){const n=houseNumber(v);return n===null?'—':`${n} ${unit}`;},
-    resetFilters(){this.filters={department:'',type:'',gender:'',time:''};},
-    openHouses(){const query={};Object.keys(this.filters).forEach(k=>{if(this.filters[k])query[k]=this.filters[k];});this.$router.push({path:'/houses',query});},
-    async load(){
-      this.loading=true;this.error='';this.rows=[];this.total=0;this.complete=false;
-      const id=this.requestId=(this.requestId||0)+1;
-      getOverview().then(d=>{if(this.requestId===id)this.overview=d;}).catch(()=>{});
-      getProfile().then(d=>{if(this.requestId===id)this.profile=d;}).catch(()=>{});
-      try{
-        const res=await getChartRows((rows,total)=>{
-          if(id!==this.requestId)return;
-          this.rows=rows;this.total=total;
-          this.$nextTick(this.renderCharts);
-        },5000);
-        if(id===this.requestId){this.rows=res.rows;this.total=res.total;this.complete=res.complete;}
-      }catch(e){if(id===this.requestId)this.error=e.message;}
-      finally{if(id===this.requestId){this.loading=false;this.$nextTick(this.renderCharts);}}
+    resetFilters() {
+      this.syncBrushRanges(BLANK_FILTERS);
+      this.filters = { ...BLANK_FILTERS };
     },
-    getOption(id){
-      const r=this.filtered;
-      const dist=k=>items(numberGroups(r,k));
-      const age=items(numberGroups(r,'age',n=>bins(n,[5,10,20],['0–4年','5–9年','10–19年','20年以上'])));
-      const area=items(numberGroups(r,'height',n=>bins(n,[60,90,120,160],['60㎡以下','60–89㎡','90–119㎡','120–159㎡','160㎡以上'])));
-      const price=items(numberGroups(r,'weight',n=>bins(n,[200,350,500,800],['200万以下','200–349万','350–499万','500–799万','800万以上'])));
-      const time=items(numberGroups(r,'time',(v,row)=>String(row.time||'').slice(0,2)+'月')).sort((a,b)=>a.name.localeCompare(b.name));
-      const reg=dist('department');
-      const layout=dist('type');
-      const dec=dist('gender');
-      let data=[];
-      if(id==='region')data=reg;
-      if(id==='layout')data=layout;
-      if(id==='decoration')data=dec;
-      if(id==='age')data=age;
-      if(id==='area')data=area;
-      if(id==='price')data=price;
-      if(id==='time')data=time;
-      const axis=baseAxis();
-      if(id==='decoration'){
-        return {color:COLORS,tooltip:{trigger:'item',formatter:'{b}: {c} 套 ({d}%)'},
-          legend:{type:'scroll',orient:'horizontal',bottom:0,left:'center',
-            itemWidth:10,itemHeight:10,itemGap:12,
-            textStyle:{fontSize:11,color:'#43506b'},
-            formatter:name=>{const row=dec.find(x=>x.name===name);return name+(row?'  '+row.value+'套':'');}},
-          series:[{type:'pie',radius:['40%','65%'],center:['50%','42%'],
-            itemStyle:{borderWidth:2,borderColor:'#fff'},
-            label:{show:true,position:'inside',formatter:'{d}%',fontSize:11,fontWeight:600,color:'#20283b'},
-            labelLine:{show:false},data:dec}]};
-      }
-      if(id==='unitprice'){
-        const obj={};r.forEach(row=>{
-          const name=row.department||'未注明',n=houseNumber(row.weight);
-          if(n===null)return;
-          if(!obj[name])obj[name]={sum:0,count:0};
-          obj[name].sum+=n;obj[name].count++;
-        });
-        data=Object.keys(obj).map(name=>({name,value:Math.round(obj[name].sum/obj[name].count)}))
-          .sort((a,b)=>b.value-a.value).slice(0,8);
-      }
-      if(id==='words'){
-        const words=['近地铁','满五唯一','南北通透','精装修','电梯','采光好','学区','低楼层','高楼层','交通便利','近公园','随时看房'];
-        data=words.map(name=>({name,value:r.filter(row=>String(row.content||'').includes(name)).length}))
-          .filter(item=>item.value>0).sort((a,b)=>b.value-a.value).slice(0,8);
-      }
-      const horizontal=['region','unitprice','words'].includes(id);
-      const kind=id==='time'?'line':'bar';
-      const names=data.map(d=>d.name),values=data.map(d=>d.value);
-      if(horizontal){
-        axis.grid={left:93,right:26,top:14,bottom:24};
-        axis.xAxis={type:'value',axisLabel:{color:'#8b94aa',fontSize:11},splitLine:{lineStyle:{color:'#eff0f6'}},axisLine:{show:false}};
-        axis.yAxis={type:'category',data:names.slice().reverse(),axisLabel:{color:'#7a859a',fontSize:11},axisLine:{show:false},axisTick:{show:false}};
-      }else{
-        axis.xAxis.data=names;
-      }
-      axis.series=[{type:kind,data:horizontal?values.slice().reverse():values,
-        smooth:id==='time',symbolSize:7,
-        lineStyle:{width:3,color:PURPLE},
-        itemStyle:{
-          color:params=>COLORS[params.dataIndex % COLORS.length],
-          borderRadius:kind==='bar'?[4,4,0,0]:0
-        },
-        label:{
-          show:true,
-          position:kind==='line'?'top':(horizontal?'right':'top'),
-          color:'#65708b',fontSize:10,
-          formatter:params=>id==='unitprice'?`${params.value}万`:String(params.value)
-        },
-        barMaxWidth:23}];
-      return axis;
+    clearAnalysisFilters() {
+      const next={...this.filters,ageBucket:'',areaBucket:'',keyword:[]};
+      this.syncBrushRanges(next);
+      this.filters=next;
     },
-    renderCharts(){
-      const els=this.$refs.chartEls||[];
-      (Array.isArray(els)?els:[els]).forEach(el=>{
-        if(!el)return;
-        const id=el.dataset.chartId;
-        if(!id)return;
-        let instance=this.chartsInstances[id];
-        if(instance && instance.getDom()!==el){instance.dispose();instance=null;}
-        if(!instance || instance.isDisposed()){
-          instance=echarts.init(el);this.chartsInstances[id]=instance;
+    onFilterChange(key) {
+      if (key==='time') this.draftFilters.date='';
+    },
+    toggleFilter({ key, value }) {
+      if (!key) return;
+      const next = toggleSelection(this.filters,key,value);
+      this.syncBrushRanges(next);
+      this.filters = next;
+      if(this.filterOpen)this.draftFilters=cloneFilters(next);
+    },
+    detailKey(row, index) {
+      return row.id !== null && row.id !== undefined && String(row.id) !== ''
+        ? String(row.id) : 'overview-row-' + index;
+    },
+    detailRoute(row, index) {
+      const query = {...serializeFilters(this.filters),from:'overview',record:JSON.stringify(row)};
+      return { name: 'HouseDetail', params: { id: this.detailKey(row,index) }, query };
+    },
+    rememberHouse(row,index) {
+      try { sessionStorage.setItem('housing-detail-' + this.detailKey(row,index), JSON.stringify(row)); }
+      catch (e) { /* Session storage may be unavailable. */ }
+    },
+    openHouses() {
+      this.$router.push({path:'/houses',query:serializeFilters(this.filters)});
+    },
+    async load() {
+      this.loading = true;
+      this.error = '';
+      this.rows = [];
+      this.total = 0;
+      this.complete = false;
+      const id = this.requestId = (this.requestId || 0) + 1;
+      getOverview().then((d) => { if (this.requestId === id) this.overview = d; }).catch(() => {});
+      getProfile().then((d) => { if (this.requestId === id) this.profile = d; }).catch(() => {});
+      try {
+        const res = await getChartRows((rows, total) => {
+          if (id !== this.requestId) return;
+          this.rows = rows;
+          this.total = total;
+        }, 5000);
+        if (id === this.requestId) {
+          this.rows = res.rows;
+          this.total = res.total;
+          this.complete = res.complete;
         }
-        instance.setOption(this.getOption(id),true);
-        instance.resize();
-      });
+      } catch (e) {
+        if (id === this.requestId) this.error = e.message;
+      } finally {
+        if (id === this.requestId) this.loading = false;
+      }
     }
   }
 };
 </script>
+
 <style scoped>
-.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:20px}
-.stat{padding:21px 23px;min-height:128px}
-.stat-top{display:flex;justify-content:space-between;align-items:center;color:#7d879c;font-size:13px}
-.stat-glyph{display:grid;place-items:center;background:#f0edff;color:#786cdb;font-size:19px;width:33px;height:33px;border-radius:8px;font-weight:700}
-.stat strong{display:block;font-size:29px;color:#30334e;font-variant-numeric:tabular-nums;letter-spacing:-.7px;margin-top:9px}
-.stat small{display:block;color:#a1a8b8;font-size:12px;margin-top:5px}
-.filters{padding:18px 20px;margin-bottom:24px}
-.filter-heading{display:flex;align-items:baseline;gap:16px;margin-bottom:15px}
-.filter-heading strong{font-size:15px}.filter-heading small{font-size:12px;color:#a1a9bb}
-.filter-body{display:grid;grid-template-columns:repeat(4,minmax(125px,1fr)) auto auto;align-items:end;gap:11px}
-.filter-body label{display:flex;flex-direction:column;gap:7px;min-width:0;color:#69738c;font-size:12px}
-.filter-body select{width:100%}
-.data-progress{display:flex;justify-content:space-between;gap:12px;font-size:12px;color:#8d97aa;margin-top:14px;border-top:1px solid #f0f1f5;padding-top:12px}
-.text-btn{border:0;background:none;color:#7367d9;padding:0;white-space:nowrap}
-.alert{padding:15px 20px;color:#c16069;margin-bottom:18px}
-.section-heading,.preview-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:15px 0}
-.section-heading h2,.preview-head h2{font-size:20px;margin:0}
-.section-heading p,.preview-head p{font-size:12px;color:#9aa4b5;margin:5px 0 0}
-.section-hint{font-size:12px;color:#8d96ae}
-.chart-scroll{max-width:100%;overflow-x:auto;overflow-y:visible;padding:4px;margin:-4px}
-.chart-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:stretch}
-.chart-grid.is-expanded{grid-template-columns:repeat(5,minmax(0,1fr));grid-template-rows:repeat(4,176px);gap:12px}
-.chart-card{height:268px;padding:16px 17px 12px;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;transform-origin:top left;will-change:transform}
-.chart-grid.is-expanded .chart-card{height:auto;padding:12px 12px 8px}
-.chart-grid.is-expanded .chart-card.is-focus{padding:20px 22px 14px}
-.chart-head{display:flex;justify-content:space-between;align-items:center;gap:6px;min-height:30px;flex:0 0 auto}
-.chart-title{border:0;background:transparent;padding:4px 2px;min-width:0;text-align:left;display:flex;align-items:center;gap:7px;font-size:14px;font-weight:700;color:#3b4261;cursor:pointer}
-.chart-title:hover,.chart-title:focus-visible{color:#7165dc}
-.chart-title:focus-visible{outline:2px solid #7165dc;outline-offset:2px;border-radius:4px}
-.chart-title>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.focus-icon{color:#998ee4;opacity:0;transition:opacity .2s;flex:0 0 auto}
-.chart-title:hover .focus-icon,.chart-title:focus-visible .focus-icon,.is-focus .focus-icon{opacity:1}
-.chart-unit{font-size:11px;color:#9ba3b5;white-space:nowrap;flex:0 0 auto}
-.chart-grid.is-expanded .chart-unit{display:none}
-.chart-grid.is-expanded .is-focus .chart-unit{display:block}
-.chart-grid.is-expanded .chart-title{font-size:12px}
-.chart-grid.is-expanded .is-focus .chart-title{font-size:18px}
-.chart-canvas{height:100%;width:100%;min-height:0;flex:1 1 auto}
-@media(min-width:1160px){.chart-grid.is-expanded{grid-template-rows:repeat(4,192px)}}
-@media(max-width:1150px){.chart-grid.is-expanded{min-width:980px}}
-.preview{padding:21px;margin-top:20px}
-.preview-head{margin:0 0 17px}
-.table-scroll{overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th{background:#f8f9fc;text-align:left;color:#8790a5;font-weight:600}
-th,td{padding:12px 13px;border-bottom:1px solid #edf0f6;white-space:nowrap}
-tr:nth-child(even) td{background:#fbfcfe}
-td{color:#535e78}.price{font-weight:700;color:#6f62d3}.empty{text-align:center;color:#a5acb8;padding:25px}
-@media(max-width:1150px){.filter-body{grid-template-columns:repeat(4,minmax(110px,1fr))}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:690px){.stats{grid-template-columns:1fr}.chart-grid:not(.is-expanded){grid-template-columns:repeat(3,minmax(240px,1fr));min-width:750px}.filter-body{grid-template-columns:repeat(2,minmax(0,1fr))}.section-heading{flex-wrap:wrap}}
-
-.chart-body{display:flex;min-height:0;flex:1 1 auto;width:100%}
-.chart-canvas{height:100%;width:100%;min-width:0;min-height:0;flex:1 1 auto}
-
-.state-panel{padding:58px 20px 62px;text-align:center;margin:14px 0 24px;display:flex;flex-direction:column;align-items:center}
-.state-mark{width:70px;height:70px;border-radius:20px;background:#f0edff;color:#7668df;font-size:43px;display:grid;place-items:center;margin-bottom:16px}
-.loading-mark{font-size:36px;animation:state-spin 1.8s linear infinite}
-.state-panel h2{font-size:20px;color:#343d57;margin:0 0 11px}
-.state-panel p{font-size:13px;line-height:1.8;color:#8792a8;max-width:520px;margin:0}
-.state-actions{display:flex;gap:12px;margin-top:24px}
-@keyframes state-spin{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.loading-mark{animation:none}}
-
+.dashboard {min-width:0;}
+.dashboard .dashboard-console {margin:0 0 13px!important;padding:0!important;background:transparent!important;border:0!important;box-shadow:none!important;overflow:visible!important;}
+.kpi-deck {position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;min-width:0;isolation:isolate;}
+.dashboard .stat {display:flex;flex-direction:column;justify-content:center;min-width:0;min-height:102px!important;height:102px!important;padding:14px 18px!important;border:1px solid rgba(148,141,197,.14)!important;border-radius:14px!important;box-shadow:none!important;color:#fff!important;}
+.dashboard .stat-top {display:flex;justify-content:space-between;align-items:center;gap:9px;color:#d4d1ec!important;font-size:13px!important;}
+.dashboard .stat-glyph {width:28px;height:28px;display:grid;place-items:center;border-radius:8px;background:rgba(255,255,255,.16)!important;color:#fff!important;font-size:17px;}
+.dashboard .stat strong {margin:3px 0 1px!important;font-size:clamp(22px,2.1vw,31px)!important;line-height:1.25;color:#fff!important;}
+.dashboard .stat small {margin:0!important;display:block;color:#d2d0ed!important;font-size:11px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.dashboard .kpi-action {font-family:inherit;cursor:pointer;text-align:left;transition:border-color .22s ease,background .22s ease;}
+.dashboard .kpi-action:hover,.dashboard .kpi-action:focus-visible,.dashboard .kpi-action.is-active {border-color:#b5a8ff!important;outline:none;}
+.dashboard .filter-trigger {background:#342d60!important;}
+.dashboard .preview-trigger {background:#282443!important;}
+.filter-summary {max-width:100%;}
+.filter-expanded {position:absolute;z-index:10;inset:0;min-height:102px;padding:10px 14px;border-radius:14px;background:var(--shell-panel);color:var(--shell-text);border:1px solid #9d90f2;box-shadow:none;display:flex;align-items:center;gap:12px;min-width:0;overflow:hidden;}
+.filter-expanded-title {display:flex;align-items:center;gap:8px;flex:0 0 auto;white-space:nowrap;font-size:12px;}
+.filter-expanded-title b {font-size:14px;}
+.filter-expanded-title span {font-size:10px;color:var(--shell-muted);}
+.filter-close {border:0;background:transparent;color:var(--shell-muted);font-size:20px;cursor:pointer;}
+.filter-expanded-controls {display:flex;gap:6px;overflow-x:auto;flex:1 1 auto;min-width:0;padding:3px 1px;scrollbar-width:thin;}
+.filter-expanded-controls select {flex:0 0 112px;min-width:112px;width:112px;min-height:39px!important;padding:8px!important;font-size:11px;}
+.filter-expanded-actions {display:flex;gap:6px;flex:0 0 auto;}
+.filter-expanded-actions .bi-button {white-space:nowrap;padding:7px 10px!important;min-height:37px!important;font-size:11px!important;}
+.filter-unfold-enter-active,.filter-unfold-leave-active {transition:transform .38s cubic-bezier(.2,.75,.2,1),opacity .24s ease;transform-origin:left center;}
+.filter-unfold-enter,.filter-unfold-leave-to {transform:scaleX(.12);opacity:.2;}
+.analysis-stage {position:relative;min-width:0;overflow:hidden;}
+.analysis-behind {transition:opacity .28s ease;}
+.analysis-behind.is-covered {opacity:.08;pointer-events:none;}
+.preview-overlay {position:absolute;z-index:5;inset:0;min-width:0;padding:18px!important;border-radius:15px!important;background:var(--shell-panel)!important;box-shadow:none!important;border:1px solid var(--shell-line)!important;overflow-y:auto;overscroll-behavior:contain;}
+.preview-slide-enter-active,.preview-slide-leave-active {transition:transform .48s cubic-bezier(.2,.8,.2,1),opacity .3s ease;}
+.preview-slide-enter,.preview-slide-leave-to {transform:translateX(101%);opacity:.84;}
+.preview-head {display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;}
+.preview-head h2 {font-size:19px;margin:0;color:var(--shell-text);}
+.preview-head h2 span {font-size:13px;color:var(--shell-muted);}
+.preview-head p,.preview-tip {margin:4px 0;font-size:11px;color:var(--shell-muted);}
+.preview-actions {display:flex;gap:8px;}
+.table-scroll {width:100%;overflow:auto;}
+table {border-collapse:collapse;width:100%;font-size:13px;}
+th,td {text-align:left;padding:12px 13px;border-bottom:1px solid var(--shell-line);white-space:nowrap;color:var(--shell-text);}
+th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
+.price,.detail-link {color:var(--shell-accent);font-weight:650;text-decoration:none;}
+.empty {padding:32px;text-align:center;color:var(--shell-muted);}
+.sample-note {margin:6px 0 0;font-size:10px;color:var(--shell-muted);}
+.alert {padding:15px 20px;color:#c16069;margin-bottom:18px;}
+.state-panel {text-align:center;padding:40px;color:var(--shell-text);}
+.dashboard .insight-card,.dashboard .bi-panel,.dashboard .stat {box-shadow:none!important;}
+@media(max-width:1100px){.filter-expanded{flex-wrap:wrap;overflow:visible;min-height:156px;top:0;bottom:auto}.filter-expanded-controls {order:3;flex:1 0 100%}.filter-expanded-actions{margin-left:auto}.filter-expanded-controls select {flex-basis:120px;}.kpi-deck {grid-template-columns:repeat(4,minmax(0,1fr));}}
+@media(max-width:700px){.kpi-deck{grid-template-columns:repeat(2,minmax(0,1fr))}.filter-expanded{min-height:200px}.filter-expanded-actions{gap:4px}.preview-head{flex-direction:column;align-items:flex-start}.dashboard .stat{height:100px!important;min-height:100px!important;}}
+@media(prefers-reduced-motion:reduce){.filter-unfold-enter-active,.filter-unfold-leave-active,.preview-slide-enter-active,.preview-slide-leave-active {transition:none!important;}}
+/* Tight, one-line metric/value layout: content stays visible within cards. */
+.dashboard .stat { height:108px!important;min-height:108px!important;padding:13px 16px!important;justify-content:space-between!important; }
+.dashboard .stat-top { min-height:26px; }
+.dashboard .stat-inline { display:flex;align-items:baseline;gap:9px;min-width:0;flex-wrap:nowrap; }
+.dashboard .stat-inline strong { flex:0 0 auto;margin:0!important;font-size:clamp(22px,2.05vw,33px)!important;line-height:1.15!important; }
+.dashboard .stat-inline small { flex:1 1 auto;min-width:0;margin:0!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;line-height:1.25!important;font-size:11px!important; }
+.dashboard .filter-summary { display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden!important; }
+.dashboard .dashboard-console { margin-bottom:11px!important; }
+.dashboard .analysis-stage { padding-bottom:0!important;margin-bottom:0!important; }
+@media(max-width:900px){.dashboard .stat-inline{flex-wrap:wrap;gap:2px}.dashboard .stat{height:116px!important;min-height:116px!important}}
 </style>
 
+<style scoped>
+/* Flat KPI deck with centered typography and a genuine slide-in filter sheet. */
+.dashboard .kpi-deck {overflow:hidden;border-radius:15px;}
+.dashboard .stat {height:112px!important;min-height:112px!important;padding:12px 10px!important;align-items:center;justify-content:center!important;text-align:center!important;gap:2px;}
+.dashboard .stat-top {width:100%;justify-content:center!important;position:relative;min-height:25px!important;font-size:14px!important;font-weight:650;}
+.dashboard .stat-glyph {position:absolute;right:2px;top:-3px;width:23px!important;height:23px!important;font-size:13px!important;opacity:.75;}
+.dashboard .stat-inline {display:flex!important;align-items:baseline!important;justify-content:center!important;gap:8px!important;max-width:100%;min-width:0;flex-wrap:wrap!important;text-align:center;}
+.dashboard .stat-inline strong {font-size:clamp(21px,2.1vw,33px)!important;line-height:1.2!important;white-space:normal;overflow-wrap:anywhere;max-width:100%;}
+.dashboard .stat-inline small {flex:0 1 auto!important;min-width:0!important;text-align:center;font-size:11px!important;white-space:normal!important;}
+.dashboard .filter-main strong {font-weight:700!important;font-size:clamp(24px,2.3vw,34px)!important;}
+.dashboard .filter-main.has-selection strong {font-size:clamp(12px,1.1vw,16px)!important;line-height:1.3!important;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;}
+.dashboard .filter-expanded {overflow:hidden!important;min-height:112px!important;height:112px!important;inset:0!important;}
+.filter-unfold-enter-active,.filter-unfold-leave-active {transition:transform .42s cubic-bezier(.22,.8,.22,1)!important;}
+.filter-unfold-enter,.filter-unfold-leave-to {transform:translateX(-101%)!important;opacity:1!important;}
+@media(max-width:1100px){.dashboard .filter-expanded{height:auto!important;min-height:150px!important;}}
+@media(max-width:700px){.dashboard .kpi-deck{overflow:visible}.dashboard .stat{min-height:104px!important;height:104px!important}.dashboard .filter-expanded{min-height:205px!important;}}
+</style>
+
+<style scoped>
+.dashboard .filter-main.has-selection strong{-webkit-line-clamp:unset!important;display:block!important;max-height:73px!important;overflow:hidden!important;line-height:1.18!important;font-size:clamp(11px,.88vw,14px)!important;overflow-wrap:anywhere!important;}
+.dashboard .filter-main.many-selection strong{font-size:clamp(10px,.76vw,12px)!important;line-height:1.15!important;}
+</style>
+
+<style scoped>
+/* Fixed-height KPI deck in both states. No expansion-induced height changes. */
+.dashboard .kpi-deck,
+.dashboard .kpi-deck.filters-open {
+  height: 148px !important;
+  min-height: 148px !important;
+  overflow: hidden !important;
+  align-items: stretch !important;
+}
+.dashboard .stat,
+.dashboard .kpi-deck.filters-open .stat {
+  height: 148px !important;
+  min-height: 148px !important;
+}
+/* Filter overlay slides over the four cards without changing the layout. */
+.dashboard .filter-expanded {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 148px !important;
+  min-height: 148px !important;
+  box-sizing: border-box;
+  overflow: hidden !important;
+  padding: 14px 16px !important;
+  display: grid !important;
+  grid-template-columns: minmax(126px, 160px) minmax(0, 1fr) auto;
+  grid-template-rows: 1fr;
+  gap: 12px;
+  align-items: center;
+  border-radius: 15px !important;
+}
+.dashboard .filter-expanded-title {
+  min-width: 0;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  justify-content: center !important;
+  gap: 5px !important;
+  white-space: normal !important;
+}
+.dashboard .filter-expanded-title b {
+  font-size: 21px !important;
+  line-height: 1.25 !important;
+  color: var(--shell-text);
+}
+.dashboard .filter-expanded-title span {
+  font-size: 11px !important;
+  color: var(--shell-muted);
+  white-space: normal !important;
+}
+.dashboard .filter-expanded-title .filter-close {
+  align-self: flex-start;
+  margin-top: 3px;
+  padding: 0;
+  border: 0;
+  min-height: 20px;
+  font-size: 12px !important;
+  color: var(--shell-muted);
+  background: transparent;
+}
+.dashboard .filter-expanded-controls {
+  grid-column: 2;
+  grid-row: 1;
+  box-sizing: border-box;
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: 38px 38px;
+  gap: 9px 7px !important;
+  align-content: center;
+  overflow: hidden !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+  scrollbar-width: none;
+}
+.dashboard .filter-expanded-controls select {
+  box-sizing: border-box;
+  width: 100% !important;
+  min-width: 0 !important;
+  min-height: 38px !important;
+  height: 38px !important;
+  max-width: none !important;
+  flex: none !important;
+  padding: 5px 7px !important;
+  font-size: 11px !important;
+  text-overflow: ellipsis;
+}
+/* Three actions retain their original location: at the right edge. */
+.dashboard .filter-expanded-actions {
+  grid-column: 3;
+  grid-row: 1;
+  align-self: center;
+  display: flex !important;
+  flex: none !important;
+  flex-wrap: nowrap !important;
+  justify-content: flex-end !important;
+  align-items: center !important;
+  gap: 5px !important;
+  margin: 0 !important;
+  white-space: nowrap;
+}
+.dashboard .filter-expanded-actions .bi-button {
+  min-height: 36px !important;
+  padding: 7px 8px !important;
+  font-size: 11px !important;
+  white-space: nowrap !important;
+}
+/* Tighter grid on narrow desktops, still exactly two filter rows. */
+@media(max-width: 1250px) {
+  .dashboard .filter-expanded {
+    padding: 12px !important;
+    grid-template-columns: 116px minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .dashboard .filter-expanded-controls { gap: 7px 5px !important; }
+  .dashboard .filter-expanded-controls select { font-size: 10px !important; padding: 4px 5px !important; }
+  .dashboard .filter-expanded-actions { gap: 3px !important; }
+  .dashboard .filter-expanded-actions .bi-button { padding: 7px 6px !important; font-size: 10px !important; }
+  .dashboard .filter-expanded-title b { font-size: 19px !important; }
+}
+/* A single extra row at tablet sizes prevents clipping without a scroll strip. */
+@media(max-width: 900px) {
+  .dashboard .kpi-deck, .dashboard .kpi-deck.filters-open,
+  .dashboard .stat, .dashboard .kpi-deck.filters-open .stat {
+    height: 190px !important; min-height: 190px !important;
+  }
+  .dashboard .filter-expanded {
+    height: 190px !important; min-height: 190px !important;
+    grid-template-columns: 125px minmax(0, 1fr);
+    grid-template-rows: 1fr auto;
+  }
+  .dashboard .filter-expanded-controls {grid-column: 2;grid-row: 1;}
+  .dashboard .filter-expanded-actions {grid-column: 2;grid-row: 2;justify-self: end;}
+}
+@media(max-width: 620px) {
+  .dashboard .kpi-deck, .dashboard .kpi-deck.filters-open,
+  .dashboard .stat, .dashboard .kpi-deck.filters-open .stat {
+    height: 248px !important; min-height: 248px !important;
+  }
+  .dashboard .kpi-deck {grid-template-columns: repeat(2, minmax(0, 1fr));}
+  .dashboard .filter-expanded {
+    height: 248px !important; min-height: 248px !important;
+    grid-template-columns: 1fr; grid-template-rows: auto 1fr auto;
+    gap: 6px;
+  }
+  .dashboard .filter-expanded-title {grid-column: 1;grid-row: 1;flex-direction: row !important;align-items: center !important;justify-content: space-between !important;}
+  .dashboard .filter-expanded-title b {font-size: 16px !important;}
+  .dashboard .filter-expanded-title span {font-size: 10px !important;}
+  .dashboard .filter-expanded-controls {grid-column: 1;grid-row: 2;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(3,34px);gap:5px!important;}
+  .dashboard .filter-expanded-controls select {height:34px!important;min-height:34px!important;}
+  .dashboard .filter-expanded-actions {grid-column:1;grid-row:3;justify-self:end;}
+}
+</style>
+
+
+<style scoped>
+/* KPI card typography: use the full height, with the pictogram at top-left. */
+.dashboard .kpi-deck .stat {
+  box-sizing: border-box;
+  position: relative;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: center !important;
+  align-items: stretch !important;
+  gap: 6px !important;
+  padding: 17px 16px 13px !important;
+  text-align: center !important;
+}
+.dashboard .kpi-deck .stat-top {
+  display: flex !important;
+  position: relative !important;
+  justify-content: center !important;
+  align-items: center !important;
+  width: 100% !important;
+  min-height: 28px !important;
+  flex: 0 0 auto;
+  font-size: clamp(15px, 1.06vw, 18px) !important;
+  font-weight: 700 !important;
+  line-height: 1.2 !important;
+  padding: 0 28px;
+  box-sizing: border-box;
+}
+.dashboard .kpi-deck .stat-top > span:first-child {
+  display: block;
+  white-space: nowrap;
+  text-align: center;
+}
+.dashboard .kpi-deck .stat-glyph {
+  position: absolute !important;
+  top: -11px !important;
+  left: -7px !important;
+  right: auto !important;
+  display: grid !important;
+  place-items: center !important;
+  width: 32px !important;
+  height: 32px !important;
+  font-size: 19px !important;
+  line-height: 1 !important;
+  border-radius: 9px !important;
+  opacity: .92 !important;
+}
+.dashboard .kpi-deck .stat-inline {
+  flex: 0 1 auto;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: baseline !important;
+  justify-content: center !important;
+  align-content: center !important;
+  gap: 4px 9px !important;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  text-align: center !important;
+}
+.dashboard .kpi-deck .stat-inline strong {
+  flex: 0 1 auto !important;
+  font-size: clamp(31px, 2.75vw, 47px) !important;
+  font-weight: 750 !important;
+  line-height: 1.05 !important;
+  white-space: nowrap !important;
+  overflow-wrap: normal !important;
+  letter-spacing: -.045em;
+  margin: 0 !important;
+}
+.dashboard .kpi-deck .stat-inline small {
+  flex: 0 0 auto !important;
+  font-size: 12px !important;
+  line-height: 1.25 !important;
+  white-space: nowrap !important;
+  overflow: visible !important;
+  margin: 0 !important;
+}
+
+/* The filter card is primarily text, not a big numeric KPI.
+   Permit its complete selected summary to occupy the previously empty space. */
+.dashboard .kpi-deck .filter-trigger {
+  gap: 3px !important;
+  padding-top: 11px !important;
+  padding-bottom: 9px !important;
+}
+.dashboard .kpi-deck .filter-trigger .stat-top {
+  min-height: 25px !important;
+}
+.dashboard .kpi-deck .filter-main {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 1px 2px !important;
+}
+.dashboard .kpi-deck .filter-main strong {
+  display: block !important;
+  width: 100%;
+  max-width: 100% !important;
+  max-height: none !important;
+  margin: 0 !important;
+  text-align: center !important;
+  font-size: clamp(29px, 2.25vw, 38px) !important;
+  line-height: 1.16 !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+}
+.dashboard .kpi-deck .filter-main.has-selection strong,
+.dashboard .kpi-deck .filter-main.many-selection strong {
+  display: block !important;
+  -webkit-line-clamp: unset !important;
+  max-height: none !important;
+  overflow: visible !important;
+  font-size: clamp(13px, .99vw, 17px) !important;
+  line-height: 1.3 !important;
+  letter-spacing: 0 !important;
+  font-weight: 650 !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+}
+
+/* Constrain only typography at smaller desktop sizes, not card layout or data. */
+@media (max-width: 1350px) {
+  .dashboard .kpi-deck .stat { padding-left: 11px !important; padding-right: 11px !important; }
+  .dashboard .kpi-deck .stat-top { font-size: 15px !important; }
+  .dashboard .kpi-deck .stat-inline strong { font-size: clamp(27px, 3vw, 38px) !important; }
+  .dashboard .kpi-deck .filter-main.has-selection strong,
+  .dashboard .kpi-deck .filter-main.many-selection strong {
+    font-size: clamp(12px, 1.07vw, 14px) !important;
+    line-height: 1.25 !important;
+  }
+}
+@media (max-width: 700px) {
+  .dashboard .kpi-deck .stat-top { font-size: 13px !important; padding: 0 20px; }
+  .dashboard .kpi-deck .stat-glyph { width: 27px !important; height: 27px !important; font-size: 16px !important; left: -5px !important; }
+  .dashboard .kpi-deck .stat-inline strong { font-size: clamp(22px, 5vw, 34px) !important; }
+  .dashboard .kpi-deck .filter-main.has-selection strong,
+  .dashboard .kpi-deck .filter-main.many-selection strong { font-size: 11px !important; line-height: 1.22 !important; }
+}
+</style>
+
+<style scoped>
+/* Stable, content-specific KPI composition. Do not let numeric formatting affect filter chips. */
+.dashboard .kpi-deck .stat {
+  overflow: hidden;
+  justify-content: flex-start !important;
+  gap: 6px !important;
+}
+.dashboard .kpi-deck .stat-top {
+  flex-shrink: 0;
+  margin-top: 9px;
+}
+.dashboard .kpi-deck .stat-inline.metric-stack {
+  flex: 1 1 0 !important;
+  min-height: 0;
+  display: flex !important;
+  flex-direction: column !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px !important;
+  text-align: center;
+}
+.dashboard .kpi-deck .stat-inline.metric-stack strong {
+  width: 100%;
+  font-size: clamp(29px, 2.7vw, 47px) !important;
+  line-height: 1.04 !important;
+  white-space: nowrap !important;
+  margin: 0 !important;
+  letter-spacing: -.035em;
+}
+.dashboard .kpi-deck .stat-inline.metric-stack small {
+  flex: 0 0 auto !important;
+  display: block;
+  width: 100%;
+  font-size: 12px !important;
+  line-height: 1.3 !important;
+  margin: 0 !important;
+  text-align: center;
+  white-space: nowrap !important;
+  overflow: visible !important;
+}
+.dashboard .kpi-deck .filter-trigger {
+  gap: 4px !important;
+  padding: 10px 12px !important;
+}
+.dashboard .kpi-deck .filter-trigger .stat-top { margin-top: 6px; }
+.dashboard .kpi-deck .filter-trigger .stat-inline.filter-main {
+  display: flex !important;
+  flex: 1 1 0 !important;
+  min-height: 0;
+  width: 100%;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+  padding: 0 !important;
+}
+.dashboard .kpi-deck .filter-main:not(.has-selection) strong {
+  font-size: clamp(31px, 2.75vw, 46px) !important;
+}
+.dashboard .kpi-deck .filter-selection-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px 5px;
+  width: 100%;
+  max-width: 100%;
+  align-items: center;
+  justify-items: stretch;
+  align-content: center;
+  min-height: 0;
+}
+.dashboard .kpi-deck .filter-selection-item {
+  display: block;
+  min-width: 0;
+  text-align: center;
+  color: #fff;
+  background: rgba(255,255,255,.12);
+  border-radius: 5px;
+  padding: 4px 2px;
+  line-height: 1.2;
+  font-size: clamp(10px, .83vw, 13px);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+@media(max-width: 1250px) {
+  .dashboard .kpi-deck .filter-selection-grid {gap: 4px 3px;}
+  .dashboard .kpi-deck .filter-selection-item {padding: 4px 1px; font-size: 10px;}
+  .dashboard .kpi-deck .stat-inline.metric-stack strong {font-size: clamp(24px, 2.8vw, 39px) !important;}
+}
+@media(max-width: 700px) {
+  .dashboard .kpi-deck .stat-inline.metric-stack strong {font-size: clamp(19px, 4.3vw, 30px) !important;}
+  .dashboard .kpi-deck .stat-inline.metric-stack small {font-size: 10px !important;}
+  .dashboard .kpi-deck .filter-selection-grid {grid-template-columns: repeat(2, minmax(0, 1fr));gap: 3px;}
+  .dashboard .kpi-deck .filter-selection-item {font-size: 9px; padding: 3px 1px;}
+}
+</style>
+
+<style scoped>
+/* Align all four KPI cards to the filter card's original title and icon. */
+.dashboard .kpi-deck .stat {
+  padding: 10px 12px !important;
+}
+.dashboard .kpi-deck .stat .stat-top {
+  margin-top: 6px;
+  min-height: 25px !important;
+}
+.dashboard .kpi-deck .stat .stat-glyph {
+  top: -11px !important;
+  left: -7px !important;
+  right: auto !important;
+}
+.dashboard .kpi-deck .stat-inline.metric-stack,
+.dashboard .kpi-deck .filter-trigger .filter-main:not(.has-selection) {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  right: 12px;
+  width: auto !important;
+  transform: translateY(-50%);
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: visible !important;
+  padding: 0 !important;
+  gap: 0 !important;
+}
+.dashboard .kpi-deck .stat-inline.metric-stack small {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+}
+@media (max-width: 700px) {
+  .dashboard .kpi-deck .stat .stat-glyph {
+    left: -5px !important;
+  }
+}
+</style>
+
+<style scoped>
+/* Filter panel action hierarchy; the close control remains in its title group. */
+.dashboard .filter-expanded-actions {
+  gap: 8px !important;
+  align-items: stretch !important;
+}
+.dashboard .filter-expanded-actions .bi-button {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px !important;
+  min-height: 38px !important;
+  padding: 8px 12px !important;
+  font-weight: 650;
+  font-size: 12px !important;
+  line-height: 1.1;
+  box-sizing: border-box;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.dashboard .filter-expanded-actions .bi-button.primary {
+  min-width: 94px;
+  box-shadow: 0 3px 9px rgba(121,103,205,.15);
+}
+@media (min-width: 1101px) {
+  .dashboard .filter-expanded-actions {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 202px;
+    gap: 7px !important;
+    align-content: center;
+  }
+  .dashboard .filter-expanded-actions .bi-button:first-child {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 1100px) {
+  .dashboard .filter-expanded-actions {
+    flex-wrap: wrap !important;
+    justify-content: flex-end !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dashboard .filter-expanded-actions .bi-button { transition: none; }
+}
+</style>
+
+<style scoped>
+.dashboard .multi-field{position:relative;flex:0 0 112px;min-width:112px;width:112px}
+.dashboard .multi-field .bi-field{width:100%;min-width:0;height:36px!important;min-height:36px!important;text-align:left}
+.dashboard .multi-trigger{display:flex;justify-content:space-between;align-items:center;gap:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.dashboard .multi-popover{position:absolute;z-index:60;top:calc(100% + 5px);left:0;min-width:210px;max-height:225px;overflow-y:auto;padding:8px;background:var(--shell-panel,#fff);border:1px solid var(--shell-line,#e7e6ef);border-radius:9px;box-shadow:0 12px 30px rgba(29,29,66,.16)}
+.dashboard .multi-option{display:flex;align-items:center;gap:7px;padding:6px;border-radius:5px;white-space:nowrap;font-size:11px;cursor:pointer}
+.dashboard .multi-option:hover{background:var(--shell-inset,#f4f3fa)}
+.dashboard .multi-option input{accent-color:#9d90f2}
+.dashboard .multi-option small{opacity:.6}
+.dashboard .multi-done{width:100%;border:0;border-radius:6px;background:#9d90f2;color:#fff;padding:6px;cursor:pointer}
+.dashboard .filter-expanded,.dashboard .filter-expanded-controls{overflow:visible!important}
+@media(max-width:1100px){.dashboard .multi-field{width:100%;min-width:0;flex:1 1 auto}}
+</style>
+
+<style scoped>
+/* Multi-select lists must not be clipped by the KPI deck's legacy overflow mask. */
+.dashboard .kpi-deck.filters-open{overflow:visible!important}
+.dashboard .filter-expanded{z-index:90!important}
+.dashboard .filter-expanded-controls{overflow:visible!important}
+.dashboard .multi-field{z-index:1}
+.dashboard .multi-field:has(.multi-popover){z-index:95}
+.dashboard .filter-selection-item{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+</style>
+
+<style scoped>
+/* Multi-select dropdowns are allowed to leave the 148px floating filter panel.
+   Raise the whole parent layer above the analysis stage, not merely the menu. */
+.dashboard .dashboard-console {
+  position: relative !important;
+  z-index: 120 !important;
+  overflow: visible !important;
+}
+.dashboard .kpi-deck.filters-open {
+  overflow: visible !important;
+  isolation: isolate;
+}
+.dashboard .filter-expanded {
+  overflow: visible !important;
+  z-index: 130 !important;
+}
+.dashboard .filter-expanded-controls {
+  overflow: visible !important;
+}
+.dashboard .analysis-stage {
+  position: relative;
+  z-index: 1;
+}
+.dashboard .multi-field {
+  min-width: 0;
+}
+.dashboard .multi-field:has(.multi-popover) {
+  z-index: 200 !important;
+}
+.dashboard .multi-popover {
+  z-index: 210 !important;
+  max-width: min(260px, calc(100vw - 36px));
+  box-sizing: border-box;
+}
+/* Match the downward chevron used by single-select controls. */
+.dashboard .multi-trigger {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 12px !important;
+}
+.dashboard .multi-trigger .filter-select-chevron {
+  position: relative;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  margin-right: 2px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+  opacity: .73;
+}
+.dashboard .multi-trigger[aria-expanded="true"] .filter-select-chevron {
+  transform: translateY(2px) rotate(225deg);
+}
+</style>
+
+<style scoped>
+/* The same vector chevron as a native select, not a text glyph or border corner. */
+.dashboard .multi-trigger {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 10px !important;
+  padding-right: 12px !important;
+  background-image: none !important;
+  font-family: inherit;
+}
+.dashboard .multi-trigger > svg.filter-select-chevron {
+  display: block !important;
+  flex: 0 0 14px !important;
+  width: 14px !important;
+  height: 14px !important;
+  min-width: 14px !important;
+  min-height: 14px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  opacity: .74;
+  color: inherit;
+  transform: none !important;
+  transition: transform 160ms ease;
+}
+.dashboard .multi-trigger[aria-expanded="true"] > svg.filter-select-chevron {
+  transform: rotate(180deg) !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dashboard .multi-trigger > svg.filter-select-chevron { transition: none; }
+}
+</style>

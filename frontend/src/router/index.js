@@ -2,6 +2,7 @@ import Vue from 'vue';
 import VueRouter from 'vue-router';
 import Index from '../views/Index.vue';
 import HouseCases from '../views/HouseCases.vue';
+import HouseDetail from '../views/HouseDetail.vue';
 import HousePrediction from '../views/HousePrediction.vue';
 import HousingChat from '../views/HousingChat.vue';
 import HousingDataCenter from '../views/HousingDataCenter.vue';
@@ -13,6 +14,7 @@ Vue.use(VueRouter);
 const routes=[
   {path:'/',name:'Index',component:Index,meta:{name:'市场总览'}},
   {path:'/houses',name:'HouseCases',component:HouseCases,meta:{name:'房源明细'}},
+  {path:'/houses/detail/:id',name:'HouseDetail',component:HouseDetail,meta:{name:'房源详情'}},
   {path:'/pred',name:'HousePrediction',component:HousePrediction,meta:{name:'智能预测'}},
   {path:'/ai-chat',name:'HousingChat',component:HousingChat,meta:{name:'AI 助手'}},
   {path:'/data-center',name:'HousingDataCenter',component:HousingDataCenter,meta:{name:'数据管理'}},

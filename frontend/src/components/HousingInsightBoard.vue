@@ -1,0 +1,1296 @@
+<template>
+  <section class="insights-board" aria-label="市场核心分析">
+    <div class="insight-main">
+      <article class="insight-card map-insight">
+        <div class="insight-head">
+          <strong>北京区域房源分布</strong>
+          <div class="metric-switch" role="group" aria-label="地图指标">
+            <button :class="{active:mapMetric==='count'}" @click="mapMetric='count';refreshMap()">数量</button>
+            <button :class="{active:mapMetric==='price'}" @click="mapMetric='price';refreshMap()">均价</button>
+          </div>
+          <button type="button" class="mini-link map-reset" :disabled="!mapReady" @click="resetView">复位</button>
+        </div>
+        <div class="map-content compact-map">
+          <div class="geo-pane">
+            <div v-show="mapReady" ref="map" class="geo-chart" aria-label="北京区县地图，可滚轮缩放并拖动平移"></div>
+            <div v-if="!mapReady" class="geo-fallback">
+              <strong>{{ mapError ? '地图边界暂不可用' : '正在载入北京行政边界' }}</strong>
+              <span>{{ mapError ? '仍可点击右侧区域排行筛选；地图首次加载需要可访问公开 GeoJSON。' : '房源统计来自当前数据，边界仅用于地图绘制。' }}</span>
+              <button v-if="mapError" class="retry-link" @click="loadBoundary">重新加载地图</button>
+            </div>
+          </div>
+          <div class="region-list">
+            <div class="rank-top">
+              <strong>区域排行</strong>
+              <button type="button" class="mini-link" @click="toggleFocus('department')">{{focusMode.department?'全部':'只看选中'}}</button><button v-if="hasSelection(filters,'department')" class="mini-link" @click="clearCategory('department')">清除</button>
+            </div>
+            <button
+              v-for="(r,i) in rankedRegions.slice(0,6)"
+              :key="r.name"
+              class="region-rank" :title="r.count===0 ? '当前筛选条件下暂无房源（0 套）' : r.name+'：'+r.count+' 套'"
+              :class="{selected:isActiveCategory('department',r.name),dimmed:isDimmed('department',r.name),zero:r.count===0}"
+              @click="!r.other && toggleFilter('department', r.name)"
+            >
+              <span class="rank-title">{{ i + 1 }}. {{ r.name }}</span>
+              <span class="rank-bar"><i :style="{width:Math.max(5, r.value / maxRank * 100) + '%'}"></i></span>
+              <b>{{ mapMetric === 'count' ? r.count + '套' : r.avgPrice.toFixed(1) + '万' }}</b>
+            </button>
+            <p v-if="!rankedRegions.length" class="empty-mini">暂无区域记录</p>
+          </div>
+        </div>
+      </article>
+      <article class="insight-card area-insight">
+        <div class="insight-head compact-head">
+          <strong>建筑面积分布</strong>
+          <button v-if="filters.areaBucket" class="mini-link" @click="toggleFilter('areaBucket', filters.areaBucket)">清除</button>
+        </div>
+        <div class="area-histogram" v-if="areaRanks.length">
+          <button v-for="r in areaRanks" :key="r.name" class="area-col" :title="r.value===0 ? '当前筛选条件下暂无房源（0 套）' : r.name+'：'+r.value+' 套'"
+            :class="{active:isSelectedBin('areaBucket',r),dimmed:isDimmed('areaBucket',r.name),zero:r.value===0}" @click="toggleFilter('areaBucket',r.name)">
+            <b>{{r.value}}</b>
+            <div class="area-bar-wrap"><i :style="{height: (r.value/maxArea*100)+'%'}"></i></div>
+            <span>{{r.name}}</span>
+          </button>
+        </div>
+        <p v-else class="empty-mini">当前条件下暂无面积数据</p>
+      </article>
+    </div>
+
+    <div class="insight-secondary">
+      <article class="insight-card small-insight age-insight">
+        <div class="insight-head compact-head">
+          <strong>房龄分布</strong>
+          <button v-if="filters.ageBucket" class="mini-link" @click="toggleFilter('ageBucket', filters.ageBucket)">清除</button>
+        </div>
+        <div v-if="ageRanks.length" class="age-bars">
+          <button
+            v-for="r in ageRanks"
+            :key="r.name"
+            class="age-col" :title="r.value===0 ? '当前筛选条件下暂无房源（0 套）' : r.name+'：'+r.value+' 套'"
+            :class="{active:isSelectedBin('ageBucket',r),dimmed:isDimmed('ageBucket',r.name),zero:r.value===0}"
+            @click="!r.other && toggleFilter('ageBucket', r.name)"
+          >
+            <b>{{ r.value }}</b>
+            <div class="age-bar-wrap"><i :style="{height:(r.value / maxAge * 100) + '%'}"></i></div>
+            <span>{{ r.name }}</span>
+          </button>
+        </div>
+        <p v-else class="empty-mini">当前条件下暂无房龄数据</p>
+      </article>
+
+      <div class="bottom-split-group">
+        <article class="insight-card small-insight month-insight">
+          <div class="insight-head compact-head">
+            <strong>挂牌月份统计</strong>
+          <button v-if="hasSelection(filters,'time')" class="mini-link" @click="clearCategory('time')">清除</button>
+          </div>
+          <div v-if="monthRanks.length" ref="monthChart" class="month-chart"></div>
+          <p v-else class="empty-mini">当前条件下暂无挂牌月份数据</p>
+        </article>
+
+        <article class="insight-card small-insight decor-insight">
+          <div class="insight-head compact-head">
+            <strong>装修结构</strong>
+            <button v-if="hasSelection(filters,'gender')" class="mini-link" @click="clearCategory('gender')">清除</button>
+          </div>
+          <div v-if="decoration.length" class="decor-content compact-decor">
+            <div class="percent-track">
+              <span
+                v-for="(r,i) in decoration"
+                :key="r.name"
+                :style="{width:(r.value / decorationTotal * 100) + '%', background:r.other?'#8f95a8':palette[i % palette.length], opacity:isActiveCategory('gender',r.name) ? 1 : (hasSelection(filters,'gender') ? .13 : .78)}"
+              ></span>
+            </div>
+            <div class="decor-percent-labels" aria-label="装修结构占比">
+              <span v-for="r in decoration" :key="r.name"
+                :title="r.name + '：' + (r.value / decorationTotal * 100).toFixed(1) + '%'"
+                :style="{width:(r.value / decorationTotal * 100) + '%'}">{{ (r.value / decorationTotal * 100).toFixed(1) }}%</span>
+            </div>
+            <div class="decor-list interactive-list">
+              <button
+                v-for="(r,i) in decoration"
+                :key="r.name"
+                class="decor-button" :title="r.value===0 ? '当前筛选条件下暂无房源（0 套）' : r.name+'：'+r.value+' 套'"
+                :class="{active:isActiveCategory('gender',r.name),dimmed:isDimmed('gender',r.name),zero:r.value===0}"
+                @click="!r.other && toggleFilter('gender', r.name)"
+              >
+                <i :style="{background:r.other?'#8f95a8':palette[i % palette.length]}"></i>
+                <span>{{ r.name }}</span>
+                <b>{{ r.value }}</b>
+              </button>
+            </div>
+          </div>
+          <p v-else class="empty-mini">当前条件下暂无装修数据</p>
+        </article>
+      </div>
+
+      <article class="insight-card small-insight price-insight">
+        <div class="insight-head compact-head">
+          <strong>挂牌总价分布</strong>
+          <button v-if="filters.priceBucket" class="mini-link" @click="toggleFilter('priceBucket', filters.priceBucket)">清除</button>
+        </div>
+        <div v-if="priceRanks.length" class="price-bars" :class="{dense:priceRanks.length>10}" :style="{'--bin-count':priceRanks.length}">
+          <button v-for="r in priceRanks" :key="r.name" class="price-col" :title="r.value===0 ? '当前筛选条件下暂无房源（0 套）' : r.name+'：'+r.value+' 套'"
+            :class="{active:isSelectedBin('priceBucket',r),dimmed:isDimmed('priceBucket',r.name),zero:r.value===0}" @click="!r.other && toggleFilter('priceBucket', r.name)">
+            <b>{{ r.value }}</b>
+            <div class="price-bar-wrap"><i :style="{height:(r.value/maxPrice*100)+'%'}"></i></div>
+            <span>{{ r.name }}</span>
+          </button>
+        </div>
+        <p v-else class="empty-mini">当前条件下暂无挂牌总价数据</p>
+      </article>
+
+      <article class="insight-card small-insight extra-insight">
+        <div class="insight-head extra-head">
+          <strong>补充分析</strong>
+          <div class="extra-actions">
+            <select v-model="selectedChart" class="extra-select" @change="refreshExtra">
+              <option v-for="option in extraChartOptions" :key="option.id" :value="option.id">{{ option.title }}</option>
+            </select>
+            <button v-if="showClearExtra" class="mini-link" @click="clearActiveExtraFilter">清除</button>
+          </div>
+        </div>
+
+        <div v-if="!extraData.length" class="extra-empty">当前条件下暂无图表数据</div>
+        <div v-else ref="extraChart" class="extra-chart"></div>
+      </article>
+    </div>
+  </section>
+</template>
+
+<script>
+import * as echarts from 'echarts';
+import { houseNumber } from '../api/housing';
+import { buildDistributionBins, buildPriceBinsFD, matchesDistributionBin, rowsWithoutDimension, numericExtent, priceRangeDrift, distributionSelectionRange, distributionRangesOverlap, DISTRIBUTION_BUCKET_COUNT, listingYear, listingMonth, listingDay, matchesHousing, selectedValues, hasSelection, isMultiKey } from '../utils/housingFilters';
+import { BEIJING_MAP_NAME, loadBeijingMap, normalizeDistrict, readMapView, resetMapView } from '../utils/beijingMap';
+
+const MAP_NAME = BEIJING_MAP_NAME;
+const norm = normalizeDistrict;
+
+export default {
+  name: 'HousingInsightBoard',
+  props: {
+    rows: { type: Array, default: () => [] },
+    filters: { type: Object, default: () => ({}) },
+    complete: { type: Boolean, default: false },
+    priceBinDefinitions: { type: Array, default: () => [] },
+    brushRanges: { type: Object, default: () => ({}) }
+  },
+  data() {
+    return {
+      mapMetric: 'count',
+      mapReady: false,
+      mapError: '',
+      mapSource: '',
+      mapGeo: null,
+      mapChart: null,
+      monthChart: null,
+      extraChart: null,
+      selectedChart: 'layout',
+      focusMode: {department:false,type:false,gender:false,time:false,ageBucket:false,areaBucket:false,priceBucket:false,keyword:false},
+      extraChartOptions: [
+        { id: 'layout', title: '户型分布' },
+        { id: 'words', title: '卖点关键词' }
+      ],
+      resizeObserver: null,
+      themeListener: null,
+      palette: ['#9D90F2', '#E6B5D0', '#C9C6D0', '#8079D6']
+    };
+  },
+  computed: {
+    mapRows() { return this.rowsFor('department'); },
+    selectedSampleCount(){ return this.rowsFor().length; },
+    globalNames(){
+      const names=key=>[...new Set(this.rows.map(r=>String(r[key]||'').trim()).filter(Boolean))];
+      return {department:names('department').map(norm).filter(Boolean),type:names('type'),gender:names('gender'),
+        time:[...new Set(this.rows.map(r=>this.monthBucket(r.time)).filter(Boolean))],
+        keyword:['近地铁','满五唯一','南北通透','精装修','电梯','采光好','学区','低楼层','高楼层','交通便利','近公园','随时看房']
+          .filter(k=>this.rows.some(r=>this.rowHasKeyword(r,k)))};
+    },
+    regionGroups() {
+      const m = {};
+      this.mapRows.forEach((r) => {
+        const name = norm(r.department);
+        if (!name) return;
+        if (!m[name]) m[name] = { name, count: 0, sum: 0, n: 0, avgPrice: 0 };
+        const v = houseNumber(r.weight);
+        m[name].count += 1;
+        if (v !== null) { m[name].sum += v; m[name].n += 1; }
+      });
+      return [...new Set(this.globalNames.department)].map(name => {
+        const r=m[name]||{name,count:0,sum:0,n:0,avgPrice:0};
+        return {...r,avgPrice:r.n?r.sum/r.n:0};
+      });
+    },
+    rankedRegions() {
+      const regions=this.regionGroups.map(r=>({...r,value:this.mapMetric==='count'?r.count:r.avgPrice}));
+      if(this.focusMode.department && hasSelection(this.filters,'department'))
+        return this.focusValues(regions,'department');
+      // The selected district is highlighted in place, never moved to first.
+      return regions.sort((a,b)=>b.count-a.count || a.name.localeCompare(b.name,'zh-CN'));
+    },
+    maxRank() { return Math.max(1, ...this.rankedRegions.map((r) => r.value)); },
+    layoutRanks() { return this.categoryCounts('type', row=>row.type); },
+    maxLayout() { return Math.max(1, ...this.layoutRanks.map((r) => r.value)); },
+    monthRanks() {
+      // Other filters (including year) apply, but the month brush does not remove
+      // its own category before drawing the chart.
+      const rows=this.rowsFor('time');
+      const withYear=rows.filter(row=>listingYear(row) && this.monthBucket(row.time));
+      const withoutYear=rows.filter(row=>!listingYear(row) && this.monthBucket(row.time));
+      const result=[];
+      const years=[...new Set(withYear.map(row=>listingYear(row)))].sort();
+      years.forEach(year=>{
+        const yearRows=withYear.filter(row=>listingYear(row)===year);
+        // Include January as a timeline anchor for the year label.
+        const months=new Set(yearRows.map(row=>parseInt(this.monthBucket(row.time),10)));
+        months.add(1);
+        [...months].sort((a,b)=>a-b).forEach(month=>{
+          const m=month+'月';
+          result.push({
+            name: year+'-'+String(month).padStart(2,'0'),
+            year, month:m,
+            value:yearRows.filter(row=>this.monthBucket(row.time)===m).length
+          });
+        });
+      });
+      if (withoutYear.length && !hasSelection(this.filters,'year')) {
+        const months=[...new Set(withoutYear.map(row=>parseInt(this.monthBucket(row.time),10)))].sort((a,b)=>a-b);
+        months.forEach(month=>{
+          const m=month+'月';
+          result.push({name:m,year:'',month:m,value:withoutYear.filter(row=>this.monthBucket(row.time)===m).length});
+        });
+      }
+      return result;
+    },
+    ageBins() { return this.stableDistributionBins('ageBucket','age','年'); },
+    areaBins() { return this.stableDistributionBins('areaBucket','height','㎡'); },
+    priceBins(){ return this.priceBinDefinitions.length ? this.priceBinDefinitions : buildPriceBinsFD(this.rowsFor('priceBucket').length?this.rowsFor('priceBucket'):this.rows); },
+    ageRanks() {
+      const rows = this.rowsFor('ageBucket');
+      return this.focusValues(this.ageBins.map(bin => ({
+        ...bin, value: rows.filter(row => matchesDistributionBin(row.age, bin.name)).length
+      })),'ageBucket');
+    },
+    maxAge() { return Math.max(1, ...this.ageRanks.map(r => r.value)); },
+    areaRanks() {
+      const rows = this.rowsFor('areaBucket');
+      return this.focusValues(this.areaBins.map(bin => ({
+        ...bin, value: rows.filter(row => matchesDistributionBin(row.height, bin.name)).length
+      })),'areaBucket');
+    },
+    maxArea(){return Math.max(1,...this.areaRanks.map(r=>r.value));},
+    priceRanks() {
+      const rows = this.rowsFor('priceBucket');
+      return this.focusValues(this.priceBins.map(bin => ({
+        ...bin, value: rows.filter(row => matchesDistributionBin(row.weight, bin.name)).length
+      })),'priceBucket');
+    },
+    maxPrice() { return Math.max(1, ...this.priceRanks.map(r => r.value)); },
+    decoration() { return this.focusValues(this.categoryCounts('gender', row=>row.gender),'gender'); },
+    decorationTotal() { return Math.max(1, this.decoration.reduce((sum, item) => sum + item.value, 0)); },
+    extraData() { return this.getExtraData(this.selectedChart); },
+    keywordRanks() { return this.getExtraData('words'); },
+    showClearExtra() {
+      if (this.selectedChart === 'words') return hasSelection(this.filters,'keyword');
+      if (this.selectedChart === 'layout') return hasSelection(this.filters,'type');
+      return false;
+    }
+  },
+  watch: {
+    rows() { this.$nextTick(() => { this.refreshMap(); this.refreshMonthChart(); this.refreshExtra(); }); },
+    filters: { deep: true, handler() { this.$nextTick(() => { this.refreshMap(); this.refreshMonthChart(); this.refreshExtra(); }); } },
+    mapMetric() { this.$nextTick(this.refreshMap); }
+  },
+  mounted() {
+    this.loadBoundary();
+    this.$nextTick(() => { this.refreshMonthChart(); this.refreshExtra(); });
+    this.themeListener = () => { this.refreshMap(); this.refreshMonthChart(); this.refreshExtra(); };
+    window.addEventListener('housing-theme-change', this.themeListener);
+    this.resizeListener = () => {
+      if (this.mapChart) this.mapChart.resize();
+      if (this.monthChart) this.monthChart.resize();
+      if (this.extraChart) this.extraChart.resize();
+    };
+    window.addEventListener('resize', this.resizeListener);
+    if (window.ResizeObserver) {
+      this.resizeObserver = new ResizeObserver(this.resizeListener);
+      this.resizeObserver.observe(this.$el);
+      [this.$refs.map, this.$refs.monthChart, this.$refs.extraChart]
+        .forEach(element => this.observeChartSurface(element));
+    }
+  },
+  beforeDestroy() {
+    window.removeEventListener('housing-theme-change', this.themeListener);
+    window.removeEventListener('resize', this.resizeListener);
+    if (this.resizeObserver) this.resizeObserver.disconnect();
+    if (this.mapChart) this.mapChart.dispose();
+    if (this.monthChart) this.monthChart.dispose();
+    if (this.extraChart) this.extraChart.dispose();
+  },
+  methods: {
+    observeChartSurface(element) {
+      // Chart surfaces can resize while the dashboard root remains unchanged.
+      if (element && this.resizeObserver) this.resizeObserver.observe(element);
+    },
+    monthBucket(value) { return listingMonth(value); },
+    dateBucket(value) { return listingDay(value); },
+    priceBucket(value) {
+      const n = houseNumber(value);
+      if (n === null) return '';
+      if (n < 200) return '200万以下';
+      if (n < 350) return '200–349万';
+      if (n < 500) return '350–499万';
+      if (n < 800) return '500–799万';
+      if (n < 1000) return '800–999万';
+      if (n < 1500) return '1000–1499万';
+      return '1500万以上';
+    },
+    areaBucket(value) {
+      const n=houseNumber(value);
+      if(n===null)return '';
+      return n<60?'60㎡以下':n<90?'60–89㎡':n<120?'90–119㎡':n<160?'120–159㎡':'160㎡以上';
+    },
+    ageBucket(value) {
+      const n = houseNumber(value);
+      if (n === null) return '';
+      if (n < 5) return '0–4年';
+      if (n < 10) return '5–9年';
+      if (n < 20) return '10–19年';
+      if (n < 30) return '20–29年';
+      if (n < 40) return '30–39年';
+      return '40年以上';
+    },
+    rowHasKeyword(row, keyword) {
+      return String(row.content || '').includes(keyword);
+    },
+    matchesFilters(row,filters){return matchesHousing(row,filters);},
+    // Own dimension is brushed (highlighted), every other dimension really filters.
+    rowsFor(ownKey) { return rowsWithoutDimension(this.rows,this.filters,ownKey); },
+    categoryCounts(key, getter) {
+      const counts=this.countBy(this.rowsFor(key),getter);
+      const byName=new Map(counts.map(r=>[r.name,r.value]));
+      return (this.globalNames[key]||[]).map(name=>({name,value:byName.get(name)||0}))
+        .sort((a,b)=>b.value-a.value || a.name.localeCompare(b.name,'zh-CN'));
+    },
+    selectedRange(key){
+      return this.brushRanges[key] || distributionSelectionRange(this.filters[key]);
+    },
+    isSelectedBin(key,bin){
+      const chosen=this.selectedRange(key);
+      if(!chosen)return this.filters[key]===bin.name;
+      const bounds=bin.min!==undefined ? [bin.min,bin.max] : distributionSelectionRange(bin.name);
+      return distributionRangesOverlap(chosen,bounds);
+    },
+    isActiveCategory(key,name){return selectedValues(this.filters,key).includes(name);},
+    isDimmed(key,name){
+      if(!hasSelection(this.filters,key))return false;
+      if(name==='其他' && this.focusMode[key])return false;
+      const active=this.selectedRange(key), bounds=distributionSelectionRange(name);
+      return active && bounds ? !distributionRangesOverlap(active,bounds) : isMultiKey(key)?!this.isActiveCategory(key,name):this.filters[key]!==name;
+    },
+    stableDistributionBins(key,field,unit){
+      const eligible=this.rowsFor(key);
+      const cache=this._distributionMemos || (this._distributionMemos=Object.create(null));
+      const memo=cache[key];
+      // Critical: the active brush fixes both intervals and their chart axis,
+      // regardless of changes to other dimensions or their filtered rows.
+      if(this.filters[key] && memo)return memo.bins;
+      const extent=numericExtent(eligible,field);
+      if(!extent)return memo ? memo.bins : [];
+      if(memo && priceRangeDrift(memo.extent,extent)<.25)return memo.bins;
+      const bins=buildDistributionBins(eligible,field,unit,DISTRIBUTION_BUCKET_COUNT);
+      cache[key]={extent,bins};
+      return bins;
+    },
+    focusValues(items,key){
+      if(!this.focusMode[key]||!hasSelection(this.filters,key))return items;
+      const numeric=['areaBucket','ageBucket','priceBucket'].includes(key);
+      const selected=x=>numeric ? this.isSelectedBin(key,x) : this.isActiveCategory(key,x.name);
+      const match=items.filter(selected);
+      const others=items.filter(x=>!selected(x));
+      if(items.length<5)return match;
+      return [...match,{
+        name:'其他',
+        value:key==='department' && this.mapMetric==='price'
+          ? (others.reduce((sum,r)=>sum+(r.avgPrice||0)*(r.count||0),0)/Math.max(1,others.reduce((sum,r)=>sum+(r.count||0),0)))
+          : others.reduce((sum,x)=>sum+x.value,0),
+        count:others.reduce((sum,r)=>sum+(r.count||0),0),
+        other:true
+      }];
+    },
+    toggleFocus(key){ this.$set(this.focusMode,key,!this.focusMode[key]); },
+    countBy(rows, getter) {
+      const bucket = {};
+      rows.forEach((row) => {
+        const name = String(getter(row) || '').trim();
+        if (!name) return;
+        bucket[name] = (bucket[name] || 0) + 1;
+      });
+      return Object.keys(bucket).map((name) => ({ name, value: bucket[name] })).sort((a, b) => b.value - a.value);
+    },
+    hasSelection,
+    clearCategory(key){selectedValues(this.filters,key).forEach(value=>this.toggleFilter(key,value));},
+    toggleFilter(key, value) {
+      this.$emit('toggle-filter', { key, value });
+    },
+    clearActiveExtraFilter() {
+      const key = this.selectedChart === 'words' ? 'keyword' : 'type';
+      selectedValues(this.filters,key).forEach(value=>this.toggleFilter(key,value));
+    },
+    wordStyle(word) {
+      const max = Math.max(1, ...this.keywordRanks.map((x) => x.value));
+      const ratio = word.value / max;
+      return {
+        fontSize: `${12 + ratio * 12}px`,
+        opacity: 0.72 + ratio * 0.28
+      };
+    },
+    getExtraData(id) {
+      if (id === 'layout') {
+        return this.focusValues(this.layoutRanks,'type');
+      }
+      if (id === 'words') {
+        const defaults = ['近地铁', '满五唯一', '南北通透', '精装修', '电梯', '采光好', '学区', '低楼层', '高楼层', '交通便利', '近公园', '随时看房'];
+        const base = this.rowsFor('keyword');
+        return this.focusValues(this.globalNames.keyword.map(name=>({name,value:base.filter(r=>this.rowHasKeyword(r,name)).length}))
+          .sort((a,b)=>b.value-a.value || a.name.localeCompare(b.name,'zh-CN')),'keyword');
+      }
+      return [];
+    },
+    refreshMonthChart() {
+      if (!this.monthRanks.length) {
+        if (this.monthChart) { this.monthChart.clear(); }
+        return;
+      }
+      if (!this.$refs.monthChart) return;
+      if (!this.monthChart) {
+        this.monthChart = echarts.init(this.$refs.monthChart);
+        this.observeChartSurface(this.$refs.monthChart);
+        this.monthChart.on('click', (params) => {
+          if (params && params.data && params.data.month) this.toggleFilter('time', params.data.month);
+        });
+      }
+      const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+      const axisColor = dark ? '#b8c3dc' : '#72809b';
+      const data = this.monthRanks;
+      const activeName = selectedValues(this.filters,'time');
+      this.monthChart.setOption({
+        backgroundColor: 'transparent',
+        grid: { left: 12, right: 18, top: 34, bottom: 25, containLabel: true },
+        tooltip: {
+          trigger: 'axis',
+          formatter: (items) => {
+            const p=Array.isArray(items)?items[0]:items;
+            if(!p)return '';
+            const v=typeof p.value==='object'?p.value.value:p.value;
+            return (p.data && p.data.year ? p.data.year+'年 ' : '')+(p.data && p.data.month || p.name)+': '+v+' 套'+(Number(v)===0?'<br/>当前筛选条件下暂无房源':'');
+          },
+          backgroundColor: dark ? '#302d47' : '#fff',
+          borderColor: dark ? '#585273' : '#e4e2eb',
+          textStyle: { color: axisColor }
+        },
+        xAxis: {
+          type: 'category',
+          boundaryGap: false,
+          data: data.map((item) => item.name),
+          axisLabel: {
+            color: axisColor, fontSize: 10,
+            interval: (i) => {
+              const item=data[i];
+              return item && (item.month==='1月' ||
+                (data.length <= 12 || (parseInt(item.month,10)%3===0)));
+            }, hideOverlap: true,
+            formatter: (value, i) => {
+              const item=data[i];
+              if(!item)return value;
+              if(item.year && item.month==='1月')return '1月\n'+item.year+'年';
+              return item.month;
+            }
+          },
+          axisLine: { lineStyle: { color: dark ? '#433f5e' : '#e6e8ef' } },
+          axisTick: { show: false }
+        },
+        yAxis: {
+          type: 'value',
+          axisLabel: { color: axisColor, fontSize: 10 },
+          splitLine: { lineStyle: { color: dark ? '#423e5b' : '#eef0f6' } },
+          axisLine: { show: false }
+        },
+        series: [{
+          type: 'line',
+          smooth: false,
+          symbol: 'circle',
+          symbolSize: 8,
+          lineStyle: { width: 3, color: '#9D90F2' },
+          itemStyle: { color:'#9D90F2', borderColor:'#fff', borderWidth:1.5 },
+          areaStyle: {
+            color: dark ? 'rgba(157,144,242,.18)' : 'rgba(157,144,242,.14)'
+          },
+          data: data.map(item=>({value:item.value,year:item.year,month:item.month,name:item.name,itemStyle:{
+            color:activeName.includes(item.month)?'#E6B5D0':'#9D90F2',
+            opacity:activeName.length&&!activeName.includes(item.month)?.13:1
+          }})),
+          label: {
+            show: true,
+            position: 'top',
+            fontSize: 10,
+            color: axisColor
+          }
+        }]
+      }, true);
+      this.monthChart.resize();
+    },
+    refreshExtra() {
+      if (!this.$refs.extraChart) {
+        if(this.extraChart){this.extraChart.dispose();this.extraChart=null;}
+        return;
+      }
+      this.observeChartSurface(this.$refs.extraChart);
+      if(this.extraChart && this.extraChart.getDom()!==this.$refs.extraChart){
+        this.extraChart.dispose();this.extraChart=null;
+      }
+      if (!this.extraChart) {
+        this.extraChart = echarts.init(this.$refs.extraChart);
+        this.observeChartSurface(this.$refs.extraChart);
+        this.extraChart.on('click', (params) => {
+          if (!params || !params.name || params.name==='其他') return;
+          if (this.selectedChart === 'layout') this.toggleFilter('type', params.name);
+          if (this.selectedChart === 'words') this.toggleFilter('keyword', params.name);
+        });
+      }
+      const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+      const axisColor = dark ? '#b8c3dc' : '#72809b';
+      const data = this.extraData;
+      const activeName = selectedValues(this.filters,this.selectedChart==='layout'?'type':'keyword');
+      this.extraChart.setOption({
+        backgroundColor: 'transparent',
+        grid: { left: 12, right: 15, top: 18, bottom: 16, containLabel: true },
+        tooltip: {
+          trigger: 'axis',
+          axisPointer: { type: 'shadow' },
+          formatter: (items) => {
+            const p=Array.isArray(items)?items[0]:items;
+            if(!p)return '';
+            return p.name+': '+p.value+' 套'+(Number(p.value)===0?'<br/>当前筛选条件下暂无房源':'');
+          },
+          backgroundColor: dark ? '#302d47' : '#fff',
+          borderColor: dark ? '#585273' : '#e4e2eb',
+          textStyle: { color: axisColor }
+        },
+        xAxis: {
+          type: 'value',
+          axisLabel: { color: axisColor, fontSize: 10 },
+          splitLine: { lineStyle: { color: dark ? '#423e5b' : '#eef0f6' } },
+          axisLine: { show: false }
+        },
+        yAxis: [{
+          type: 'category', inverse: true,
+          data: data.map(item => item.name),
+          axisLabel: { color: axisColor, fontSize: 10, interval: 0 },
+          axisLine: { lineStyle: { color: dark ? '#433f5e' : '#e6e8ef' } },
+          axisTick: { show: false }
+        }, {
+          // Counts live in a separate right-hand column, independent of bar lengths.
+          type: 'category', position: 'right', inverse: true,
+          data: data.map(item => item.name),
+          axisLine: { show: false },
+          axisTick: { show: false },
+          axisLabel: {
+            color: axisColor, fontSize: 10, interval: 0, align: 'left', margin: 9,
+            formatter: (value, i) => String(data[i] ? data[i].value : 0)
+          },
+          splitLine: { show: false }
+        }],
+        series: [{
+          type: 'bar',
+          barMaxWidth: 18,
+          showBackground:true,backgroundStyle:{color:'transparent',borderColor:'#847e9e',borderType:'dashed',borderWidth:1},
+          data: data.map((item) => ({
+            value: item.value,
+            itemStyle: {
+              color: item.name==='其他'?'#8f95a8':(activeName.includes(item.name) ? '#E6B5D0' : '#9D90F2'),
+              opacity: activeName.length && !activeName.includes(item.name) ? .12 : 1,
+              borderRadius: [0, 6, 6, 0]
+            }
+          })),
+          label: { show: false }
+        }]
+      }, true);
+      this.extraChart.resize();
+    },
+    async loadBoundary() {
+      this.mapError = '';
+      try {
+        const { geo, source } = await loadBeijingMap();
+        this.mapGeo = geo;
+        this.mapSource = source;
+        this.mapReady = true;
+        await this.$nextTick();
+        this.refreshMap();
+      } catch (err) {
+        this.mapReady = false;
+        this.mapError = err.message || '地图边界加载失败';
+      }
+    },
+    resetView() { resetMapView(this.mapChart); },
+    refreshMap() {
+      if (!this.mapReady || !this.$refs.map || !this.mapGeo) return;
+      if (!this.mapChart) {
+        this.mapChart = echarts.init(this.$refs.map, null, { devicePixelRatio: Math.min((window.devicePixelRatio || 1) * 1.5, 3) });
+        this.observeChartSurface(this.$refs.map);
+        this.mapChart.on('click', (p) => { if (p.name) this.toggleFilter('department', norm(p.name)); });
+      }
+      const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+      const ink = dark ? '#cfc9e8' : '#4d4b67';
+      const regionMap = new Map(this.regionGroups.map((r) => [r.name, r]));
+      const data = this.mapGeo.features.map((f) => {
+        const n = f.properties && f.properties.name;
+        const record = regionMap.get(norm(n));
+        return {
+          name: n,
+          value: record && record.count ? (this.mapMetric === 'count' ? record.count : record.avgPrice) : null,
+          itemStyle: this.isActiveCategory('department',norm(n)) ? { borderColor: '#E6B5D0', borderWidth: 3,opacity:1 } : (hasSelection(this.filters,'department') ? {opacity:.12} : undefined)
+        };
+      });
+      const values = data.filter((r) => r.value !== null).map((r) => r.value);
+      const max = Math.max(1, ...values);
+      const min = values.length ? Math.min(...values) : 0;
+      const view = readMapView(this.mapChart);
+      this.mapChart.setOption({
+        backgroundColor: 'transparent',
+        tooltip: {
+          trigger: 'item',
+          confine: true,
+          backgroundColor: dark ? '#302d47' : '#fff',
+          borderColor: dark ? '#585273' : '#e4e2eb',
+          textStyle: { color: ink },
+          formatter: (p) => {
+            const r = regionMap.get(norm(p.name));
+            return `${p.name}<br/>房源数量：${r ? r.count : 0} 套<br/>平均挂牌总价：${r && r.n ? r.avgPrice.toFixed(1) + ' 万元' : '—'}`;
+          }
+        },
+        visualMap: {
+          min,
+          max: Math.max(max, min + 0.01),
+          left: 5,
+          bottom: 0,
+          show: true,
+          calculable: false,
+          itemHeight: 66,
+          itemWidth: 10,
+          text: ['高', '低'],
+          textStyle: { color: ink, fontSize: 10 },
+          inRange: { color: dark ? ['#464363', '#8b80db', '#c3b6ff'] : ['#ece9f9', '#b0a3e9', '#6656bd'] }
+        },
+        series: [{
+          type: 'map',
+          map: MAP_NAME,
+          roam: true,
+          scaleLimit: { min: 1, max: 10 },
+          zoom: view ? view.zoom : 1,
+          center: view ? view.center : null,
+          layoutCenter: ['51%', '47%'],
+          layoutSize: '94%',
+          selectedMode: false,
+          label: { show: true, fontSize: 9, color: ink, formatter: (p) => p.name.replace(/区$/, '') },
+          itemStyle: { areaColor: dark ? '#38364c' : '#e8e7ec', borderColor: dark ? '#6b647b' : '#fff', borderWidth: 1 },
+          emphasis: { label: { show: true }, itemStyle: { areaColor: '#D8B4E3' } },
+          data
+        }]
+      }, true);
+      this.mapChart.resize();
+    }
+  }
+};
+</script>
+
+<style scoped>
+.insights-board{display:grid;gap:12px;margin-top:0;margin-bottom:10px}
+.insight-main{display:grid;grid-template-columns:1fr;gap:12px}
+.insight-secondary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.insight-card{background:var(--shell-panel);border:1px solid var(--shell-line);border-radius:15px;padding:14px;min-width:0;color:var(--shell-text);box-shadow:0 5px 16px #11112e09}
+.insight-head{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:24px}.insight-head strong{font-size:14px;font-weight:760}
+.compact-head{margin-bottom:6px}
+.map-content{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(170px,.88fr);gap:10px;margin-top:6px}
+.geo-pane{min-width:0;height:214px}.geo-chart{height:100%;width:100%}
+.geo-fallback{height:100%;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;text-align:center;padding:14px;color:var(--shell-muted);background:var(--shell-inset);border-radius:10px}
+.geo-fallback strong{font-size:13px;color:var(--shell-text)}.geo-fallback span{font-size:11px;line-height:1.65}
+.retry-link,.mini-link{border:0;background:none;color:var(--shell-accent);font-size:11px;cursor:pointer;padding:0}
+.rank-top{display:flex;justify-content:space-between;gap:6px;margin:4px 0 10px;font-size:12px}.region-rank{width:100%;display:grid;grid-template-columns:72px 1fr 46px;align-items:center;gap:8px;text-align:left;padding:8px 4px;border:0;border-bottom:1px solid var(--shell-line);background:transparent;color:var(--shell-text);cursor:pointer;font-size:11px;border-radius:6px}.region-rank:hover,.region-rank.selected{background:var(--shell-inset)}.rank-title{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.rank-bar,.micro-track{display:block;height:8px;border-radius:3px;background:var(--shell-inset);overflow:hidden}.rank-bar i,.micro-track i{display:block;height:100%;border-radius:3px;background:#9688e5}.region-rank b{font-size:10px;font-weight:700;text-align:right;white-space:nowrap}
+.metric-switch{display:flex;gap:3px;padding:3px;border-radius:25px;background:var(--shell-inset)}.metric-switch button{padding:5px 9px;border:0;border-radius:18px;background:none;color:var(--shell-muted);font-size:11px;cursor:pointer}.metric-switch button.active{background:#8e80e3;color:#fff}
+.small-insight{min-height:184px}
+.micro-list{margin-top:6px}.interactive-list{display:grid;gap:8px}.micro-line{display:grid;grid-template-columns:72px minmax(0,1fr) 30px;gap:7px;align-items:center;font-size:11px;padding:0;border:0;background:none;color:var(--shell-text);text-align:left}.micro-line>span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.micro-line b{text-align:right;font-size:11px}.clickable{cursor:pointer;padding:6px 4px;border-radius:8px}.clickable.active,.decor-button.active,.age-col.active{background:var(--shell-inset)}
+.age-bars{height:132px;display:flex;gap:7px;align-items:end;margin-top:10px}.age-col{flex:1;min-width:0;display:flex;align-items:center;flex-direction:column;justify-content:flex-end;gap:5px;border:0;background:none;color:var(--shell-text);padding:4px;border-radius:8px;cursor:pointer}.age-bar-wrap{height:86px;width:100%;display:flex;align-items:end;background:var(--shell-inset);border-radius:4px;overflow:hidden}.age-bar-wrap i{display:block;width:100%;background:#9D90F2;border-radius:4px 4px 0 0}.age-col span{font-size:9px;color:var(--shell-muted);white-space:nowrap}.age-col b{font-size:10px}
+.decor-content{padding-top:10px}.percent-track{height:18px;border-radius:6px;display:flex;overflow:hidden;background:var(--shell-inset)}.decor-list{display:grid;gap:7px;margin-top:12px}.decor-button{display:grid;grid-template-columns:10px 1fr auto;gap:9px;align-items:center;font-size:11px;border:0;background:none;color:var(--shell-text);text-align:left;padding:6px;border-radius:8px;cursor:pointer}.decor-button i{width:10px;height:10px;border-radius:3px}.decor-button b{font-size:11px}
+.extra-head{gap:8px;align-items:center;flex-wrap:wrap}.extra-actions{display:flex;align-items:center;gap:8px}.extra-select{max-width:100%;min-width:0;width:136px;border:1px solid var(--shell-line);border-radius:8px;background:var(--shell-inset);color:var(--shell-text);padding:6px 8px;font-size:11px;cursor:pointer}.extra-chart{height:148px;width:100%;margin-top:8px;min-width:0}.extra-empty{height:148px;display:grid;place-items:center;color:var(--shell-muted);font-size:12px}
+.word-cloud-box{display:flex;flex-wrap:wrap;align-content:flex-start;gap:10px;min-height:148px;padding-top:10px}.word-chip{border:0;border-radius:999px;background:rgba(157,144,242,.12);color:var(--shell-text);padding:7px 12px;line-height:1;cursor:pointer;transition:.18s ease}.word-chip.active{background:#9D90F2;color:#fff;box-shadow:0 10px 20px rgba(157,144,242,.25)}
+.empty-mini{color:var(--shell-muted);font-size:11px;margin-top:22px;text-align:center}
+@media(max-width:1050px){.insight-secondary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:620px){.insight-secondary{grid-template-columns:1fr}.map-content{grid-template-columns:1fr}.geo-pane{height:220px}.extra-select{width:144px}}
+</style>
+
+<style scoped>
+/* Map shares its row with a real, interactive area histogram. */
+.insight-main{grid-template-columns:minmax(0,1.5fr) minmax(320px,.9fr)!important;align-items:stretch}
+.map-insight,.area-insight{min-height:260px}
+.area-insight{display:flex;flex-direction:column}
+.area-histogram{height:204px;display:flex;align-items:end;gap:6px;min-width:0;padding-top:14px}
+.area-col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:5px;justify-content:flex-end;border:0;background:none;color:var(--shell-text);padding:6px 2px;border-radius:8px;cursor:pointer}
+.area-bar-wrap{height:135px;width:100%;max-width:55px;display:flex;align-items:end;justify-content:center;background:var(--shell-inset);border-radius:5px;overflow:hidden}
+.area-bar-wrap i{display:block;width:100%;background:#9D90F2;border-radius:5px 5px 0 0;min-height:0}
+.area-col span{font-size:10px;color:var(--shell-muted);white-space:nowrap}.area-col b{font-size:11px}
+.area-col.active,.area-col:hover{background:var(--shell-inset)}
+.area-col.active .area-bar-wrap i,.age-col.active .age-bar-wrap i{background:#E6B5D0}
+.age-bars{display:grid!important;grid-template-columns:repeat(5,minmax(0,1fr));grid-template-rows:minmax(0,1fr);align-items:stretch;gap:4px}
+.age-col{width:100%;min-width:0}
+.age-bar-wrap{width:100%;max-width:55px}
+.micro-line.active,.decor-button.active{outline:1px solid #9D90F2}
+.region-rank.selected{outline:1px solid #9D90F2}
+@media(max-width:1180px){.insight-main{grid-template-columns:1fr!important}}
+@media(max-width:640px){.area-histogram{height:190px}.area-bar-wrap{height:110px}.area-col span{font-size:9px}}
+</style>
+
+<style scoped>
+.price-bars{height:132px;display:flex;gap:6px;align-items:end;margin-top:10px}
+.price-col{flex:1;min-width:0;display:flex;align-items:center;flex-direction:column;justify-content:flex-end;gap:5px;border:0;background:none;color:var(--shell-text);padding:4px;border-radius:8px;cursor:pointer}
+.price-bar-wrap{height:85px;width:100%;display:flex;align-items:end;background:var(--shell-inset);border-radius:4px;overflow:hidden}
+.price-bar-wrap i{display:block;width:100%;background:#9D90F2;border-radius:4px 4px 0 0}
+.price-col:nth-child(even) .price-bar-wrap i{background:#E6B5D0}
+.price-col span{font-size:9px;color:var(--shell-muted);white-space:nowrap}
+.price-col b{font-size:10px}
+.price-col.active{background:var(--shell-inset);outline:1px solid #9D90F2}
+@media(max-width:1450px){.insight-secondary{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:1050px){.insight-secondary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:620px){.insight-secondary{grid-template-columns:1fr}}
+</style>
+
+<style scoped>
+/* True 2-row x 4-column Bento: map spans two cells, six charts occupy one each. */
+.insights-board {
+  display:grid !important;
+  grid-template-columns:repeat(4,minmax(0,1fr)) !important;
+  grid-auto-flow:row;
+  gap:12px;
+  align-items:stretch;
+}
+.insight-main,.insight-secondary {
+  display:contents !important;
+}
+.insights-board .map-insight {
+  grid-column:span 2;
+  min-width:0;
+  min-height:260px;
+}
+.insights-board .area-insight,
+.insights-board .small-insight {
+  grid-column:span 1;
+  min-width:0;
+  min-height:260px;
+}
+.insights-board .geo-pane { height:210px; }
+.insights-board .map-content {
+  grid-template-columns:minmax(0,1.35fr) minmax(155px,.85fr);
+  gap:8px;
+}
+.insights-board .region-rank { padding:6px 3px; }
+.insights-board .age-bars,
+.insights-board .price-bars { margin-top:14px; }
+.insights-board .extra-chart { height:196px; }
+.insights-board .word-cloud-box { min-height:196px; }
+@media(max-width:1150px) {
+  .insights-board { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
+  .insights-board .map-insight { grid-column:span 2; }
+}
+@media(max-width:650px) {
+  .insights-board { grid-template-columns:minmax(0,1fr) !important; }
+  .insights-board .map-insight,
+  .insights-board .area-insight,
+  .insights-board .small-insight { grid-column:span 1; }
+  .insights-board .map-content { grid-template-columns:1fr; }
+}
+</style>
+
+<style>
+.dashboard .insights-board .insight-card {box-shadow:none!important;}
+</style>
+
+<style scoped>
+/* Balanced, densely filled two-row chart grid. No card shadows. */
+.insights-board { grid-template-rows:minmax(258px,auto) minmax(242px,auto);gap:11px!important;margin-bottom:0!important; }
+.insights-board .insight-card { min-height:0!important;height:100%;padding:13px 14px!important;display:flex;flex-direction:column;box-shadow:none!important; }
+.insights-board .map-insight { grid-column:span 2; }
+.insights-board .map-content { flex:1 1 auto;min-height:0;align-items:stretch; }
+.insights-board .geo-pane { height:206px!important; }
+.insights-board .region-list { display:flex;flex-direction:column;justify-content:space-between;min-height:0; }
+.insights-board .region-rank { flex:1 1 auto;min-height:27px;padding:4px 3px; }
+.insights-board .area-histogram { flex:1; height:auto!important;min-height:160px; padding-top:8px; }
+.insights-board .area-col { height:100%; }
+.insights-board .area-bar-wrap { height:auto!important;flex:1 1 auto;min-height:105px;max-height:166px; }
+.insights-board .micro-list { flex:1 1 auto;align-content:space-evenly;gap:5px;margin-top:5px; }
+.insights-board .micro-line { min-height:29px; }
+.insights-board .age-bars,.insights-board .price-bars { flex:1; height:auto!important;min-height:154px;margin-top:8px;align-items:stretch; }
+.insights-board .age-col,.insights-board .price-col { height:100%;justify-content:flex-end; }
+.insights-board .age-bar-wrap,.insights-board .price-bar-wrap { height:auto!important;max-height:156px;flex:1 1 auto;min-height:100px; }
+.insights-board .decor-content { flex:1 1 auto;padding-top:17px;display:flex;flex-direction:column;justify-content:center; }
+.insights-board .decor-list { margin-top:12px;gap:4px; }
+.insights-board .decor-button { min-height:27px; }
+.insights-board .extra-chart { flex:1 1 auto;height:175px!important;min-height:155px;margin-top:5px; }
+.insights-board .word-cloud-box { flex:1 1 auto;min-height:170px;align-content:center; }
+.insights-board .extra-empty { flex:1; }
+@media(max-width:1150px){.insights-board{grid-template-rows:auto}.insights-board .insight-card{min-height:230px!important}}
+@media(max-width:650px){.insights-board .insight-card{height:auto;min-height:220px!important}}
+</style>
+
+<style scoped>
+/* Top and bottom Bento rows share the same card height. */
+.insights-board {grid-template-rows:repeat(2,minmax(260px,auto))!important;}
+.insights-board .insight-card {height:100%;min-height:260px!important;box-shadow:none!important;}
+@media(max-width:1150px){.insights-board{grid-template-rows:none!important;grid-auto-rows:minmax(260px,auto);}}
+</style>
+
+<style scoped>
+.map-reset{white-space:nowrap;padding:4px 8px;border-radius:6px;border:1px solid var(--shell-line)}
+.map-reset:disabled{opacity:.5;cursor:not-allowed}
+.geo-chart{cursor:grab;touch-action:none}
+.geo-chart:active{cursor:grabbing}
+</style>
+
+<style scoped>
+/* Staggered Bento: a 260px baseline, map = 1.30 rows, unchanged 11px gap.
+   The two short cards share the map's columns; the right columns stay level. */
+@media (min-width: 1151px) {
+  .insights-board {
+    --insight-row: clamp(260px, 33dvh, 360px);
+    --insight-gap: 11px;
+    --map-extra: calc(var(--insight-row) * 0.30);
+    grid-template-rows: var(--insight-row)
+      calc(var(--map-extra) - var(--insight-gap))
+      calc(var(--insight-row) - var(--map-extra)) !important;
+    gap: var(--insight-gap) !important;
+  }
+  .insights-board .insight-card {
+    box-sizing: border-box;
+    min-height: 0 !important;
+    height: 100%;
+  }
+  .insights-board .map-insight { grid-column: 1 / 3; grid-row: 1 / 3; }
+  .insights-board .area-insight { grid-column: 3; grid-row: 1; }
+  .insights-board .age-insight { grid-column: 4; grid-row: 1; }
+  .insights-board .layout-insight { grid-column: 1; grid-row: 3; }
+  .insights-board .decor-insight { grid-column: 2; grid-row: 3; }
+  .insights-board .price-insight { grid-column: 3; grid-row: 2 / 4; }
+  .insights-board .extra-insight { grid-column: 4; grid-row: 2 / 4; }
+  .insights-board .geo-pane { height: auto !important; min-height: 0; }
+  .insights-board .layout-insight .micro-list {
+    gap: 2px; margin-top: 0; min-height: 0; overflow-y: auto;
+    align-content: start;
+  }
+  .insights-board .layout-insight .micro-line {
+    min-height: 20px; padding: 2px 4px;
+  }
+  .insights-board .decor-insight .decor-content {
+    padding-top: 0; min-height: 0; justify-content: flex-start;
+  }
+  .insights-board .decor-insight .percent-track { flex-shrink: 0; height: 14px; }
+  .insights-board .decor-insight .decor-list {
+    margin-top: 5px; gap: 2px; min-height: 0; overflow-y: auto;
+  }
+  .insights-board .decor-insight .decor-button {
+    min-height: 20px; padding: 2px 6px;
+  }
+}
+@media (max-width: 650px) {
+  .insights-board .map-insight { grid-column: span 1; }
+}
+</style>
+
+
+<style scoped>
+/* Preserve the 1.30-row map and the 11px gutters; the two bottom-left
+   cards share one short grid track instead of creating implicit rows. */
+@media (min-width: 1151px) {
+  .insights-board > .insight-secondary > .bottom-split-group {
+    grid-column: 1 / 3;
+    grid-row: 3;
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 11px;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    align-self: stretch;
+  }
+  .insights-board .bottom-split-group > .month-insight,
+  .insights-board .bottom-split-group > .decor-insight {
+    grid-row: 1 !important;
+    grid-column: auto !important;
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 0 !important;
+    height: 100%;
+    overflow: hidden;
+  }
+  .insights-board .bottom-split-group .month-chart {
+    flex: 1 1 0%;
+    display: block;
+    width: 100%;
+    height: 100% !important;
+    min-height: 0 !important;
+    margin-top: 4px;
+  }
+  .insights-board .bottom-split-group .decor-content {
+    flex: 1 1 0%;
+    padding-top: 5px;
+    min-height: 0 !important;
+    justify-content: flex-start;
+  }
+  .insights-board .bottom-split-group .percent-track {
+    flex: none;
+    height: 13px;
+  }
+  .insights-board .bottom-split-group .decor-list {
+    margin-top: 5px;
+    gap: 1px;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .insights-board .bottom-split-group .decor-button {
+    padding: 2px 5px;
+    min-height: 19px;
+  }
+  .insights-board .age-bars,
+  .insights-board .price-bars { gap: 4px; }
+  .insights-board .age-col span,
+  .insights-board .price-col span {
+    white-space: normal;
+    text-align: center;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 1150px) {
+  .insights-board .bottom-split-group {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    align-items: stretch;
+    gap: 11px;
+    min-width: 0;
+  }
+  .insights-board .bottom-split-group > .insight-card {
+    min-width: 0;
+    min-height: 230px !important;
+    height: 100%;
+  }
+  .insights-board .bottom-split-group .month-chart {
+    width: 100%;
+    height: 168px;
+    min-height: 148px;
+  }
+}
+@media (max-width: 650px) {
+  .insights-board .bottom-split-group {grid-template-columns: minmax(0, 1fr);}
+}
+</style>
+
+
+<style scoped>
+/* Six age buckets fit on one row, without increasing the dashboard card height. */
+.insights-board .age-insight .age-bars {
+  display: grid !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 3px !important;
+  width: 100%;
+  min-width: 0;
+  min-height: 0 !important;
+  align-items: stretch;
+}
+.insights-board .age-insight .age-col {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  padding: 2px 0;
+  gap: 4px;
+  justify-content: flex-end;
+  overflow: hidden;
+}
+.insights-board .age-insight .age-bar-wrap {
+  flex: 1 1 0%;
+  min-width: 0;
+  width: 100%;
+  height: auto !important;
+  min-height: 28px;
+  max-height: 156px;
+}
+.insights-board .age-insight .age-col span {
+  display: block;
+  width: 100%;
+  font-size: 9px;
+  line-height: 1.2;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  flex: none;
+}
+.insights-board .age-insight .age-col b {
+  font-size: 10px;
+  line-height: 1.1;
+  flex: none;
+}
+</style>
+
+<style scoped>
+/* Exactly five dynamically computed bins across all three distributions. */
+.insights-board .age-insight .age-bars {
+  grid-template-columns:repeat(5,minmax(0,1fr))!important;
+}
+.insights-board .area-insight .area-histogram,
+.insights-board .price-insight .price-bars {gap:4px}
+.insights-board .age-insight .age-col span,
+.insights-board .area-insight .area-col span,
+.insights-board .price-insight .price-col span {
+  font-size:9px;
+  line-height:1.18;
+  text-align:center;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+</style>
+
+<style scoped>
+.insights-board .dimmed {opacity:.13!important}
+.insights-board .zero .age-bar-wrap,.insights-board .zero .area-bar-wrap,
+.insights-board .zero .price-bar-wrap,.insights-board .zero .micro-track,
+.insights-board .zero .rank-bar{outline:1px dashed var(--shell-muted);background:repeating-linear-gradient(135deg,transparent 0 5px,rgba(150,136,229,.12) 5px 8px)}
+.insights-board .zero i{height:0!important;width:0!important}
+.insights-board .sample-count{font-size:10px;font-weight:400;color:var(--shell-muted);margin-left:4px}
+</style>
+
+<style scoped>
+.insights-board .price-bars.dense{overflow-x:auto;overflow-y:hidden;gap:3px;padding-bottom:3px;scrollbar-width:thin}
+.insights-board .price-bars.dense .price-col{flex:0 0 36px;min-width:36px}
+.insights-board .insight-head{flex-wrap:wrap}
+</style>
+
+<style scoped>
+.insights-board .price-col.other .price-bar-wrap i,.insights-board .age-col.other .age-bar-wrap i,
+.insights-board .area-col.other .area-bar-wrap i{background:#8f95a8!important}
+.insights-board .region-rank.other .rank-bar i{background:#8f95a8!important}
+</style>
+
+
+<style scoped>
+/* A single stable plot anatomy for all numerical distributions:
+   value / expandable bar plot / readable category label. */
+.insights-board .area-insight .area-histogram,
+.insights-board .age-insight .age-bars,
+.insights-board .price-insight .price-bars {
+  flex: 1 1 0% !important;
+  width: 100%;
+  min-width: 0;
+  min-height: 0 !important;
+  height: auto !important;
+  margin: 7px 0 0 !important;
+  align-items: stretch !important;
+  box-sizing: border-box;
+}
+.insights-board .area-insight .area-col,
+.insights-board .age-insight .age-col,
+.insights-board .price-insight .price-col {
+  display: grid !important;
+  grid-template-columns: minmax(0,1fr);
+  /* Compact fallback; shared content-sized track used where subgrid is supported. */
+  grid-template-rows: 19px minmax(0,1fr) var(--histogram-label-height, 28px) !important;
+  justify-items: center;
+  align-items: stretch !important;
+  gap: 3px !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  box-sizing: border-box;
+  overflow: visible;
+  padding: 2px 1px 0 !important;
+}
+.insights-board .area-insight .area-col > b,
+.insights-board .age-insight .age-col > b,
+.insights-board .price-insight .price-col > b {
+  grid-row: 1;
+  width: 100%;
+  text-align: center;
+  font-size: 10px;
+  line-height: 17px;
+}
+.insights-board .area-insight .area-col > .area-bar-wrap,
+.insights-board .age-insight .age-col > .age-bar-wrap,
+.insights-board .price-insight .price-col > .price-bar-wrap {
+  grid-row: 2;
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  flex: none !important;
+  margin: 0;
+}
+.insights-board .area-insight .area-col > .area-bar-wrap i,
+.insights-board .age-insight .age-col > .age-bar-wrap i,
+.insights-board .price-insight .price-col > .price-bar-wrap i {
+  display: block;
+  align-self: flex-end;
+  width: 100%;
+  flex: none;
+  min-height: 0 !important;
+  background: #9D90F2 !important;
+}
+.insights-board .area-insight .area-col.active > .area-bar-wrap i,
+.insights-board .age-insight .age-col.active > .age-bar-wrap i,
+.insights-board .price-insight .price-col.active > .price-bar-wrap i {
+  background: #E6B5D0 !important;
+}
+.insights-board .price-insight .price-col.other .price-bar-wrap i,
+.insights-board .age-insight .age-col.other .age-bar-wrap i,
+.insights-board .area-insight .area-col.other .area-bar-wrap i {
+  background: #8f95a8 !important;
+}
+.insights-board .area-insight .area-col > span,
+.insights-board .age-insight .age-col > span,
+.insights-board .price-insight .price-col > span {
+  grid-row: 3;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 4px 0 0;
+  font-size: 9px;
+  line-height: 1.2;
+  text-align: center;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  overflow: visible !important;
+  max-height: none !important;
+}
+.insights-board .area-insight .area-col.zero .area-bar-wrap i,
+.insights-board .age-insight .age-col.zero .age-bar-wrap i,
+.insights-board .price-insight .price-col.zero .price-bar-wrap i {
+  height: 0 !important;
+}
+/* Price columns fill available width until their labels would become unreadable.
+   Scroll is enabled only when the calculated column width is genuinely insufficient. */
+.insights-board .price-insight .price-bars {
+  display: grid !important;
+  grid-template-columns: repeat(var(--bin-count),minmax(0,1fr));
+  gap: 3px !important;
+  overflow: hidden;
+  padding: 0 !important;
+}
+.insights-board .price-insight .price-bars.dense {
+  grid-template-columns: repeat(var(--bin-count),minmax(40px,1fr));
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  padding-bottom: 7px !important;
+}
+.insights-board .price-insight .price-bars .price-col {
+  flex: none !important;
+  width: 100%;
+  min-width: 0 !important;
+}
+.insights-board .extra-insight .extra-chart,
+.insights-board .bottom-split-group .month-chart {
+  flex: 1 1 0% !important;
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  box-sizing: border-box;
+}
+.insights-board .extra-insight .extra-chart {
+  margin-top: 4px !important;
+}
+@media (max-width: 650px) {
+  .insights-board .area-insight .area-col,
+  .insights-board .age-insight .age-col,
+  .insights-board .price-insight .price-col {
+    grid-template-rows: 19px minmax(0,1fr) var(--histogram-label-height, 28px) !important;
+  }
+}
+</style>
+
+
+<style scoped>
+/* Label space follows the text, not a blanket 54px reservation.
+   Modern grid subgrid shares the tallest category label row across all
+   bars, so their plot baselines remain perfectly aligned. */
+.insights-board .area-insight .area-histogram,
+.insights-board .age-insight .age-bars,
+.insights-board .price-insight .price-bars {
+  --histogram-label-height: 27px;
+}
+.insights-board .price-insight .price-bars {
+  --histogram-label-height: 44px;
+}
+@supports (grid-template-rows: subgrid) {
+  .insights-board .area-insight .area-histogram,
+  .insights-board .age-insight .age-bars,
+  .insights-board .price-insight .price-bars {
+    display: grid !important;
+    grid-template-rows: 19px minmax(0, 1fr) max-content !important;
+    align-items: stretch;
+    min-height: 0 !important;
+  }
+  .insights-board .area-insight .area-histogram {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px !important;
+  }
+  .insights-board .age-insight .age-bars {
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+    gap: 3px !important;
+  }
+  .insights-board .area-insight .area-col,
+  .insights-board .age-insight .age-col,
+  .insights-board .price-insight .price-col {
+    grid-row: 1 / 4;
+    grid-template-rows: subgrid !important;
+    height: auto !important;
+    min-height: 0 !important;
+    align-self: stretch;
+  }
+  .insights-board .area-insight .area-col > span,
+  .insights-board .age-insight .age-col > span,
+  .insights-board .price-insight .price-col > span {
+    align-self: start;
+    padding-top: 4px;
+    padding-bottom: 1px;
+    min-height: 0 !important;
+    max-height: none !important;
+  }
+}
+</style>
+
+<style scoped>
+/* Decor percentages sit directly below their own colored segment. */
+.insights-board .decor-percent-labels {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  margin-top: 5px;
+  align-items: start;
+  flex: 0 0 auto;
+}
+.insights-board .decor-percent-labels span {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-align: center;
+  color: var(--shell-muted);
+  font-size: 10px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.insights-board .decor-insight .decor-list { margin-top: 7px !important; }
+</style>

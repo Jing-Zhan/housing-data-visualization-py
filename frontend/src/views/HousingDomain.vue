@@ -1,7 +1,6 @@
 <template>
   <section class="page-shell">
-    <div class="bi-pagehead"><div><div class="eyebrow">DOMAIN SETTINGS / 领域配置</div><h1>领域配置</h1><p class="page-subtitle">查看系统已配置的业务领域及字段语义；后端切换接口尚未明确前不执行持久切换。</p></div><button class="ui-btn" @click="load" :disabled="loading">刷新配置</button></div>
-    <div class="two-col"><article class="section-card"><div class="card-heading"><h2>领域列表</h2><span class="chip mint">当前后端：{{current||'未知'}}</span></div>
+    <div class="two-col"><article class="section-card"><div class="card-heading"><h2>领域列表</h2><div class="card-heading-actions"><span class="chip mint">当前后端：{{current||'未知'}}</span><button class="ui-btn subtle-refresh" @click="load" :disabled="loading">{{loading?'读取中…':'↻ 刷新配置'}}</button></div></div>
       <div class="domain-cards"><button v-for="name in available" :key="name" class="domain-card" :class="{active:selected===name}" @click="selected=name"><span class="domain-glyph">{{name==='house'?'⌂':'✧'}}</span><strong>{{name==='house'?'二手房':name==='medical'?'医疗':name}}</strong><small>{{name===current?'后端正在使用':'可查看配置 · 非实际切换'}}</small></button></div>
       <div class="status-note" v-if="selected&&selected!==current">当前选择仅为界面预览。后端尚未提供经确认的领域切换接口，不会更改服务端配置。</div>
       <div class="status-note warn" v-if="error">{{error}}</div>
@@ -27,4 +26,19 @@ export default {
 </script>
 <style scoped>
 .domain-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.domain-card{border:1px solid #e6e8f0;background:#fafbfe;border-radius:12px;padding:25px 12px;display:flex;flex-direction:column;align-items:center;gap:11px;color:#525e79}.domain-card.active{border-color:#8477e4;background:#f5f2ff}.domain-card strong{font-size:16px}.domain-card small{color:#9ba5bb;font-size:12px}.domain-glyph{color:#7668df;font-size:30px;background:#eae6ff;width:64px;height:64px;display:grid;place-items:center;border-radius:17px}.profile-title{padding:20px;background:#f8f9fc;border-radius:9px;margin-bottom:15px}.profile-title strong{font-size:17px;color:#48526b}.profile-title p{font-size:12px;color:#949fb1}
+</style>
+
+<style>
+
+/* Compact action/status row after removing decorative page introductions. */
+.page-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.page-actions:empty { display: none; }
+
 </style>

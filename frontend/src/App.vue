@@ -1,10 +1,53 @@
 <template>
-  <div id="app"><Header /><main class="bi-main"><router-view /></main></div>
+  <div id="app" class="workspace-app">
+    <aside class="workspace-sidebar" :class="{'sidebar-open':mobileNav}">
+      <router-link to="/" class="sidebar-logo" @click.native="mobileNav=false"><img class="sidebar-brand-symbol" src="./assets/housing-logo.png" alt="城市居住数据平台" /></router-link>
+      <div class="nav-section-title">WORKSPACE <span>工作空间</span></div>
+      <nav class="sidebar-links" aria-label="页面导航">
+        <router-link v-for="link in navLinks" :key="link.to" :to="navDestination(link.to)" exact-active-class="sidebar-active" @click.native="mobileNav=false"><span class="nav-icon">{{link.icon}}</span><span>{{link.name}}</span><span class="nav-chevron">›</span></router-link>
+      </nav>
+      <div class="sidebar-foot"><div class="sidebar-foot-kicker">SYSTEM STATUS</div><div class="sidebar-status"><span class="status-light"></span> 前后端协作环境</div><small>Housing Analytics · v0.1</small></div>
+    </aside>
+    <div v-if="mobileNav" class="sidebar-backdrop" @click="mobileNav=false"></div>
+    <div class="workspace-content"><div class="mobile-nav-trigger"><button type="button" @click="mobileNav=!mobileNav" aria-label="展开页面导航">☰</button></div><Header :theme="theme" @toggle-theme="setTheme(theme==='dark'?'light':'dark')" /><main class="bi-main"><router-view /></main></div>
+  </div>
 </template>
 <script>
 import Header from './components/Header.vue';
+import { BLANK_FILTERS, normalizedQuery, serializeFilters } from './utils/housingFilters';
 import './assets/bi-pages.css';
-export default {name:'App',components:{Header}};
+import './assets/dark-theme.css';
+import './assets/workspace-theme.css';
+import './assets/reference-frame.css';
+import './assets/layout-polish.css';
+export default {
+  name:'App', components:{Header},
+  data(){return {theme:'light',mobileNav:false,navLinks:[
+    {to:'/',name:'市场总览',icon:'▥'}, {to:'/houses',name:'房源明细',icon:'▤'}, {to:'/regions',name:'区域地图',icon:'◈'},
+    {to:'/pred',name:'智能预测',icon:'✧'}, {to:'/ai-chat',name:'AI 智能助手',icon:'◉'},
+    {to:'/data-center',name:'数据管理',icon:'▦'}, {to:'/report',name:'报告生成',icon:'▧'},
+    {to:'/model-evaluation',name:'模型评估',icon:'◷'}
+  ]};},
+  created(){
+    try{this.theme=window.localStorage.getItem('housing-theme')==='dark'?'dark':'light';}catch(e){this.theme='light';}
+    document.documentElement.setAttribute('data-theme',this.theme);
+  },
+  methods:{
+    navDestination(path) {
+      const linked=['/','/houses','/regions'];
+      if(!linked.includes(path) || !(linked.includes(this.$route.path) || this.$route.path.startsWith('/houses/detail/')))return path;
+      const current=normalizedQuery(this.$route.query||{});
+      const query=serializeFilters(current);
+      return {path,query};
+    },
+    setTheme(next){
+      this.theme=next;
+      document.documentElement.setAttribute('data-theme',next);
+      try{window.localStorage.setItem('housing-theme',next);}catch(e){}
+      window.dispatchEvent(new Event('housing-theme-change'));
+    }
+  }
+};
 </script>
 <style>
 *{box-sizing:border-box}
