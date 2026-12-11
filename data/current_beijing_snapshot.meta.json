@@ -1,0 +1,13 @@
+{
+  "source": "链家当前房源列表页",
+  "city": "bj",
+  "site": "https://bj.lianjia.com/ershoufang/",
+  "collected_at": "2026-12-06T23:24:19",
+  "rows": 30,
+  "unique_urls": 30,
+  "login_used": false,
+  "semantics": {
+    "time": "列表页未提供原始挂牌日期，当前使用采集日期 MM.DD",
+    "weight": "当前挂牌总价，单位万元"
+  }
+}

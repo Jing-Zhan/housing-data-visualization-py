@@ -153,11 +153,18 @@ python websocket_chat.py   # 对话服务，端口 5001
 | 变量 | 说明 | 示例 |
 |---|---|---|
 | `DOMAIN` | 领域配置名，对应 `backend/domain/profiles/*.yaml` | `house` |
-| `DATA_SOURCE` | 数据源类型：`mock` / `csv` / `crawler` / `api` | `mock` |
+| `DATA_SOURCE` | 采集数据源类型：`mock` / `csv` / `crawler` / `api`（`api` 暂未实现，返回 501） | `mock` |
+| `DATA_READ_SOURCE` | 页面读取来源：`mock`（适配器缓存，默认）/ `db`（数据库优先，空库回退） | `mock` |
 | `MOCK_ROWS` | 演示数据条数 | `300` |
+| `CSV_PATH` | `DATA_SOURCE=csv` 时的数据文件路径 | `data/sample_house.csv` |
+| `CRAWLER_CITY` / `CRAWLER_PAGES` / `CRAWLER_LIMIT` / `CRAWLER_INTERVAL` | 链家采集参数（城市/页数/条数/页间隔秒） | `bj` / `1` / `30` / `5` |
+| `SCHEDULER_ENABLED` / `SCHEDULER_INTERVAL` | 定时采集开关与间隔（秒） | `false` / `30` |
 | `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | MySQL 连接信息 | `127.0.0.1` / `3306` |
 | `DEEPSEEK_API_KEY` | 对话服务密钥 | `sk-...` |
 | `FLASK_SECRET_KEY` | Flask 会话密钥 | 随机字符串 |
+
+> 注意：采集源（`DATA_SOURCE`）与读取源（`DATA_READ_SOURCE`）是两个独立开关。
+> 采集源为 `mock` 时 `/api/data/refresh` 会拒绝写入数据库（演示数据不入库）。
 
 ## 13 个字段槽位
 
@@ -187,6 +194,14 @@ python websocket_chat.py   # 对话服务，端口 5001
 | `docs/03-项目分工报告.docx` | 六人分工：三项核心任务加一项可选任务，附需求覆盖对照 |
 | `docs/04-入库模块评审意见.md` | 入库模块的评审结论、必改项与自测步骤 |
 | `docs/05-入库模块复审意见.md` | 第二批复审：第一轮修复确认与剩余问题 |
+| `docs/06-前后端接口清单.md` | 接口约定、页面映射、旧接口迁移表与联调步骤 |
+| `docs/07-项目进度与遗留需求.md` | 需求完成度、阻塞点与优先级排序 |
+| `docs/08-入库模块第三轮测试.md` | 第三轮测试：接口验收与“列表读缓存不读库”的报告 |
+| `docs/09-数据读取来源决策.md` | mock 与读库的取舍、开关方案、验收与回滚 |
+| `docs/10-前端修改意见.md` | 前端阻断项、未改造页面、报错定位与视觉重做要求 |
+| `docs/11-入库模块收尾意见.md` | 入库模块剩余 3 条建议与 2 条文档说明 |
+| `docs/12-数据采集与入库交接说明.md` | 真实数据来源、字段语义、许可与联合验收步骤 |
+| `docs/13-真实数据接入交接清单.md` | 真实数据联调实测结论、待办六件事与验收清单 |
 
 模块分工与需求编号一一对应，任务拆解同步登记为仓库 Issue。
 
@@ -202,3 +217,34 @@ python websocket_chat.py   # 对话服务，端口 5001
 ## 许可
 
 仅用于课程教学与学习，数据版权归原平台所有。
+
+
+## 本地验收 AI 助手
+
+在仓库根目录的 `.env` 中填写 `AGENT_BASE_URL`、`AGENT_MODEL` 和 `AGENT_API_KEY`。
+模型服务需要支持兼容 OpenAI Chat Completions 的函数调用。配置修改后重启 Flask。
+
+- 对话页面：[AI 助手](http://127.0.0.1:8080/ai-chat)
+- `POST /api/agent/chat` 接收 `{"question":"按户型统计朝阳区 500 万以内的两居并画柱状图"}`。追问时带上上一次响应中的 `session`。
+- `GET /api/agent/tools` 返回当前注册工具。`GET /api/ai/health` 返回配置状态。
+- 北京历史样本可设置 `DATA_SOURCE=csv`、`CSV_PATH=data/kaggle_beijing_2017.csv`。历史样本的日期只保留月日，无法验证“最近三个月”这类依赖年份的问题。
+- 报告工具支持生成草稿。预测、相似检索和文件导出仍依赖对应模块。
+
+
+### 在线挂牌采集与看板更新
+
+在已初始化的 MySQL 库上配置以下环境变量，并填写对应的 `DB_*` 连接配置。
+启动 Flask 后立即采集一次，随后每小时采集北京链家公开列表第一页。
+
+```dotenv
+DATA_SOURCE=crawler
+DATA_READ_SOURCE=db
+SCHEDULER_ENABLED=true
+SCHEDULER_INTERVAL=3600
+CRAWLER_CITY=bj
+CRAWLER_PAGES=1
+CRAWLER_LIMIT=30
+```
+
+右侧「数据管理」可查看采集时间、状态和入库版本。大屏每 30 秒检查快照，有变化才重新加载，保留当前筛选。
+以详情链接去重，新增或公开字段有变化时生成数据库版本。数据是已采集的挂牌样本，公开列表上的板块名可能无法匹配行政区地图。

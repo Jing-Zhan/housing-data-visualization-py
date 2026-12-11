@@ -1,0 +1,36 @@
+/* Shared responsive layout corrections. Loaded last to resolve older conflicting rules. */
+*,*::before,*::after{box-sizing:border-box}
+.workspace-app{min-width:0}
+.workspace-content{min-width:0}
+.workspace-content .bi-main{width:100%;max-width:1900px;min-width:0;margin:0 auto;padding:14px clamp(13px,1.5vw,26px) 28px}
+.workspace-content .bi-main>*,.workspace-content .bi-main>*>*{min-width:0}
+.workspace-content .workspace-topbar{height:60px;min-height:60px}
+.workspace-sidebar{scrollbar-width:thin}
+.workspace-content .page-shell{width:100%;min-width:0}
+.page-shell .two-col,.page-shell .three-col,.page-shell .section-card{min-width:0}
+.page-shell .card-heading{flex-wrap:wrap;gap:9px}
+.page-shell .table-wrapper,.workspace-content .el-table{max-width:100%;min-width:0}
+.workspace-content img,.workspace-content canvas{max-width:100%}
+.workspace-content .el-dialog{max-width:calc(100vw - 34px)}
+.workspace-content .el-dialog__body{overflow-wrap:anywhere}
+.workspace-content input,.workspace-content textarea,.workspace-content select{max-width:100%}
+.workspace-content .page-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+.region-page .map-layout{min-width:0;gap:14px}
+.region-page .district-map{height:clamp(360px,48vh,500px)}
+.region-page .map-loading{min-height:360px;height:clamp(360px,48vh,500px)}
+.region-page .ranking-scroll{max-height:290px}
+.region-page .selected-details{margin-bottom:10px}
+.region-page .summary-row .section-card{padding:15px}
+@media(max-width:1250px){.region-page .map-layout{grid-template-columns:minmax(0,1fr)!important}.region-page .ranking-scroll{max-height:220px}}
+@media(max-width:900px){.workspace-content .bi-main{padding:14px 13px 28px}.workspace-content .workspace-topbar{padding-left:60px!important}.workspace-sidebar{z-index:1200!important}.sidebar-backdrop{z-index:1100!important}}
+@media(max-width:640px){.workspace-app{border-radius:16px!important}.workspace-content{border-radius:12px!important}.workspace-content .bi-main{padding:12px 10px 25px}.workspace-content .workspace-topbar{min-width:0}.topbar-path{min-width:0;overflow:hidden;text-overflow:ellipsis}.topbar-path strong{overflow:hidden;text-overflow:ellipsis}.page-shell .section-card{padding:14px}.page-shell .card-heading h2{font-size:15px}.page-shell .three-col{grid-template-columns:1fr}.region-page .district-map,.region-page .map-loading{height:340px;min-height:340px}.region-page .filter-controls .field-stack{min-width:min(140px,100%)}.workspace-content .el-dialog{width:calc(100vw - 30px)!important}}
+@media(prefers-reduced-motion:reduce){.workspace-content *{scroll-behavior:auto!important}}
+
+/* Contextual, compact refresh controls instead of floating page action rows. */
+.page-shell .card-heading-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:9px;min-width:0}
+.page-shell .subtle-refresh{padding:6px 10px;font-size:12px;background:transparent;border-color:transparent;color:#75809b;white-space:nowrap}
+.page-shell .subtle-refresh:hover,.page-shell .subtle-refresh:focus-visible{background:#f2f0fd;border-color:#e2def9;color:#6255be}
+.page-shell .metric-refresh{margin-top:7px}
+@media(max-width:600px){.page-shell .card-heading-actions{justify-content:flex-start}.page-shell .subtle-refresh{padding:6px 8px}}
+[data-theme="dark"] .page-shell .subtle-refresh{color:#aeb7cd}
+[data-theme="dark"] .page-shell .subtle-refresh:hover{background:#302c4b;color:#ded7ff;border-color:#544a79}

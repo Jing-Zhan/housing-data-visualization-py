@@ -33,6 +33,7 @@ class InsertResult(NamedTuple):
     skipped: int
     invalid: int = 0
     completeness: Optional[float] = None
+    updated: int = 0
 
 
 class CaseRepository:
@@ -53,7 +54,9 @@ class CaseRepository:
         return round(filled / total, 4)
 
     # 数据质量规则（需求 7.4）：必填字段与数值范围兜底
-    REQUIRED_SLOTS = ("type", "content", "detailUrl")
+    # 注：历史成交数据没有原始标题描述，content 允许为空（见 docs/12-数据采集与入库交接说明）；
+    # type/department/detailUrl 仍是入库必需的事实字段。
+    REQUIRED_SLOTS = ("type", "department", "detailUrl")
     RANGE_SLOTS = {
         "height": (10.0, 1000.0),    # 建筑面积（㎡），与需求 7.1 一致
         "weight": (10.0, 10000.0),   # 挂牌总价（万），与需求 7.1 一致
@@ -112,6 +115,19 @@ class CaseRepository:
         with self._connect() as conn, conn.cursor() as cursor:
             cursor.execute(sql, (limit, offset))
             return list(cursor.fetchall())
+
+    def listing_first_seen(self) -> dict[str, datetime]:
+        """First time a link appeared in a successful crawler snapshot."""
+        sql = (
+            "SELECT first_seen.detailUrl, v.created_at AS first_seen FROM ("
+            "SELECT s.detailUrl, MIN(s.version_id) AS version_id FROM cases_snapshot s "
+            "WHERE s.detailUrl LIKE %s GROUP BY s.detailUrl"
+            ") AS first_seen JOIN data_versions v ON v.id = first_seen.version_id "
+            "WHERE v.action = %s AND v.description = %s"
+        )
+        with self._connect() as conn, conn.cursor() as cursor:
+            cursor.execute(sql, ("https://%/ershoufang/%", "refresh", "crawler 采集入库"))
+            return {row["detailUrl"]: row["first_seen"] for row in cursor.fetchall()}
 
     # ------------------------------------------------------------------ 写入
     def insert_many(self, rows: Iterable[Dict[str, Any]]) -> InsertResult:
@@ -207,6 +223,7 @@ class CaseRepository:
         action: str = "import",
         description: str = "",
         operator: str = "system",
+        update_existing: bool = False,
     ) -> InsertResult:
         """一个事务内完成：数据质量校验 → 批量插入 + 写版本记录 + 整表快照。
 
@@ -229,13 +246,29 @@ class CaseRepository:
             f"VALUES ({', '.join(['%s'] * len(SLOTS))}) "
             "ON DUPLICATE KEY UPDATE id = id"
         )
+        if update_existing:
+            # The source date is the first date observed. Missing listing fields
+            # must not erase facts from a previous successful collection.
+            updates = ", ".join(
+                f"{slot} = COALESCE(VALUES({slot}), {slot})"
+                for slot in SLOTS if slot not in {"time", "detailUrl"}
+            )
+            sql = sql.replace("id = id", updates)
+        updated = 0
         conn = self._connect()
         try:
             with conn.cursor() as cursor:
-                cursor.executemany(sql, payload)
-                inserted = cursor.rowcount
-                if inserted:
-                    version_id = self._insert_version(cursor, action, description, operator, inserted)
+                if update_existing:
+                    inserted = 0
+                    for values in payload:
+                        affected = cursor.execute(sql, values)
+                        inserted += affected == 1
+                        updated += affected == 2
+                else:
+                    cursor.executemany(sql, payload)
+                    inserted = cursor.rowcount
+                if inserted or updated:
+                    version_id = self._insert_version(cursor, action, description, operator, inserted + updated)
                     self._snapshot(cursor, version_id)
             conn.commit()
         except Exception:
@@ -245,19 +278,26 @@ class CaseRepository:
             conn.close()
         return InsertResult(
             inserted=inserted,
-            skipped=len(payload) - inserted,
+            skipped=len(payload) - inserted - updated,
+            updated=updated,
             invalid=invalid,
             completeness=self._completeness(all_rows),
         )
 
-    def list_versions(self, limit: int = 50) -> List[Dict[str, Any]]:
-        """按时间倒序返回版本记录。"""
+    def count_versions(self) -> int:
+        """版本记录总数。"""
+        with self._connect() as conn, conn.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*) AS total FROM data_versions")
+            return int(cursor.fetchone()["total"])
+
+    def list_versions(self, limit: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
+        """按时间倒序分页返回版本记录。"""
         with self._connect() as conn, conn.cursor() as cursor:
             cursor.execute(
                 "SELECT id, name, version_code, operator, action, description, "
                 "created_at, total_records, delta_records "
-                "FROM data_versions ORDER BY id DESC LIMIT %s",
-                (limit,),
+                "FROM data_versions ORDER BY id DESC LIMIT %s OFFSET %s",
+                (limit, offset),
             )
             return list(cursor.fetchall())
 

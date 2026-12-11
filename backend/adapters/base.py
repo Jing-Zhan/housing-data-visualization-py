@@ -15,6 +15,14 @@ from backend.domain.profile import DomainProfile
 Row = Dict[str, Any]
 
 
+class AdapterConfigError(RuntimeError):
+    """适配器配置缺失或不合法（如未填 ``CSV_PATH``、文件不存在）。
+
+    这类问题源于配置而不是服务端故障，接口层统一转成 400，
+    避免把「路径写错」显示成「服务内部错误」。
+    """
+
+
 class DataSourceAdapter(ABC):
     """数据源适配器基类。"""
 

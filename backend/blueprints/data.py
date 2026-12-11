@@ -5,29 +5,53 @@ from __future__ import annotations
 import csv
 import io
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
-import os
-from datetime import datetime
-
+import pymysql
 from flask import Blueprint, current_app, jsonify, request, send_file
+from werkzeug.exceptions import BadRequest
 
 from backend.adapters.csv_adapter import CsvAdapter
 from backend.adapters.registry import ADAPTERS
 from backend.repo.case_repo import CaseRepository
 from backend.repo.source_repo import SourceRepository
 from backend.runtime import get_adapter, get_profile, get_rows, refresh_rows
+from backend.services.data_service import aggregate_rows, filter_rows
 
 bp = Blueprint("data", __name__, url_prefix="/api/data")
+
+
+def _parse_int(name: str, default: int, minimum: int = 0, maximum: int = 100) -> int:
+    """读取整型查询参数，非法值或越界抛 BadRequest（400）。"""
+    raw = request.args.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise BadRequest(f"{name} 必须是整数")
+    if value < minimum or value > maximum:
+        raise BadRequest(f"{name} 必须在 {minimum}~{maximum} 之间")
+    return value
 
 
 @bp.get("/cases")
 def list_cases():
     app = current_app
     profile = get_profile(app)
-    limit = min(int(request.args.get("limit", 50)), 500)
-    offset = max(int(request.args.get("offset", 0)), 0)
+    limit = _parse_int("limit", 50, 1, 500)
+    offset = _parse_int("offset", 0, 0, 100000)
     rows = get_rows(app)
+
+    # 条件筛选（FR-10/FR-11）：区域、户型、装修、挂牌日期前缀，均为可选参数
+    rows = filter_rows(
+        rows,
+        department=request.args.get("department"),
+        type=request.args.get("type"),
+        gender=request.args.get("gender"),
+        time=request.args.get("time"),
+    )
 
     return jsonify(
         {
@@ -85,18 +109,35 @@ def sources():
 @bp.post("/refresh")
 def refresh():
     """触发一次采集并落库：采集 → 入库（去重+版本快照）→ 更新数据源状态 → 刷新大屏缓存。"""
-    from backend.services.data_service import DataCollectionError, DatabaseUnavailable, collect_once
+    from backend.services.data_service import (
+        DatabaseUnavailable,
+        DataCollectionError,
+        DemoDataRejected,
+        collect_once,
+    )
 
     app = current_app
     try:
         info = collect_once(app)
+    except DemoDataRejected as exc:
+        # 业务规则拒绝，不是服务端故障：返回 409 让前端提示「换数据源」。
+        return jsonify({"code": 409, "message": str(exc), "data": None}), 409
     except DatabaseUnavailable as exc:
         return jsonify({"code": 503, "message": str(exc), "data": None}), 503
     except DataCollectionError as exc:
         return jsonify({"code": 500, "message": str(exc), "data": None}), 500
 
-    cached_rows = refresh_rows(app)
-    info["total"] = len(cached_rows)
+    refresh_rows(app)
+
+    # total 保持"本次抓取条数"语义，另加 dbTotal 表示库内总数（评审第三轮）
+    info["dbTotal"] = None
+    try:
+        repo = CaseRepository(app.config["DB_CONFIG"])
+        if repo.ping():
+            info["dbTotal"] = repo.count()
+    except Exception:
+        pass
+
     return jsonify({"code": 200, "message": "success", "data": info})
 
 
@@ -108,7 +149,9 @@ def export():
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer, fieldnames=profile.slots)
     writer.writeheader()
-    writer.writerows(rows)
+    # 读库模式下列表行会带 id 等额外字段，导出只写 13 个槽位，避免
+    # csv.DictWriter 因多余键抛 ValueError（见 docs/13 测试结论）。
+    writer.writerows({slot: row.get(slot) for slot in profile.slots} for row in rows)
     payload = io.BytesIO(buffer.getvalue().encode("utf-8-sig"))
     return send_file(
         payload,
@@ -164,6 +207,8 @@ def import_file():
         message += f"；字段完整率 {result.completeness:.0%} 低于 90%，请检查数据"
     source_repo.record_success("csv", delta=result.inserted, message=message)
 
+    refresh_rows(app)  # 落库后刷新缓存，让列表立即看到新数据
+
     return jsonify(
         {
             "code": 200,
@@ -174,6 +219,7 @@ def import_file():
                 "inserted": result.inserted,
                 "skipped": result.skipped,
                 "invalid": result.invalid,
+                "errors": getattr(adapter, "errors", [])[:50],
             },
         }
     )
@@ -220,12 +266,16 @@ def data_health():
     latest = versions[0] if versions else None
     if latest:
         latest["created_at"] = str(latest["created_at"])
+    read_source = current_app.config.get("DATA_READ_SOURCE", "mock")
+    if read_source == "db" and cases_total == 0:
+        read_source = "mock"  # 空库回退适配器，实际生效的是 mock
     return jsonify(
         {
             "code": 200,
             "message": "success",
             "data": {
                 "db": "ok",
+                "readSource": read_source,
                 "cases_total": cases_total,
                 "versions_total": len(versions),
                 "latest_version": latest,
@@ -255,34 +305,60 @@ def disable_source(code):
     return jsonify({"code": 200, "message": "success", "data": {"code": code, "enabled": False}})
 
 
-@bp.record
-def _setup_scheduler(state):
-    """注册蓝图时按配置启动定时采集（默认关闭，演示时在 .env 打开）。"""
-    app = state.app
-    if not app.config.get("SCHEDULER_ENABLED"):
-        return
-    if app.debug and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
-        return  # debug 热重载的主进程，等子进程再启动，避免双重调度
-    from backend.services.scheduler_service import start_scheduler
-
-    start_scheduler(app, interval_seconds=app.config.get("SCHEDULER_INTERVAL", 30))
+@bp.get("/aggregate")
+def aggregate():
+    """按维度分组统计数量与均价（区域地图、筛选联动、报告生成的聚合数据源）。"""
+    app = current_app
+    dimension = request.args.get("dimension", "department")
+    if dimension not in ("department", "type", "time"):
+        return jsonify(
+            {"code": 400, "message": "dimension 必须是 department/type/time", "data": None}
+        ), 400
+    limit = _parse_int("limit", 20, 1, 100)
+    rows = get_rows(app)
+    rows = filter_rows(
+        rows,
+        department=request.args.get("department"),
+        type=request.args.get("type"),
+        gender=request.args.get("gender"),
+        time=request.args.get("time"),
+    )
+    groups = aggregate_rows(rows, dimension)
+    return jsonify(
+        {
+            "code": 200,
+            "message": "success",
+            "data": {
+                "dimension": dimension,
+                "limit": limit,
+                "total": len(groups),
+                "items": groups[:limit],
+            },
+        }
+    )
 
 
 @bp.get("/versions")
 def list_versions():
-    """版本列表，按时间倒序（FR-07：版本列表可查到对应记录）。"""
+    """版本列表，按时间倒序分页（FR-07：版本列表可查到对应记录）。"""
+    limit = _parse_int("limit", 20, 1, 100)
+    offset = _parse_int("offset", 0, 0, 100000)
     repo = CaseRepository(current_app.config["DB_CONFIG"])
     if not repo.ping():
         return jsonify({"code": 503, "message": "数据库不可用", "data": None}), 503
-    limit = min(int(request.args.get("limit", 20)), 100)
     try:
-        items = repo.list_versions(limit=limit)
+        items = repo.list_versions(limit=limit, offset=offset)
+        total = repo.count_versions()
     except Exception:
         return jsonify({"code": 503, "message": "数据库不可用", "data": None}), 503
     for item in items:
         item["created_at"] = str(item["created_at"])
     return jsonify(
-        {"code": 200, "message": "success", "data": {"total": len(items), "items": items}}
+        {
+            "code": 200,
+            "message": "success",
+            "data": {"total": total, "offset": offset, "limit": limit, "items": items},
+        }
     )
 
 
@@ -294,8 +370,13 @@ def restore_version(version_id):
         restored = repo.restore_version(version_id)
     except ValueError as exc:
         return jsonify({"code": 404, "message": str(exc), "data": None}), 404
-    except Exception as exc:  # noqa: BLE001
-        return jsonify({"code": 500, "message": f"回滚失败：{exc}", "data": None}), 500
+    except pymysql.err.OperationalError:
+        return jsonify({"code": 503, "message": "数据库不可用", "data": None}), 503
+    except Exception:  # noqa: BLE001
+        current_app.logger.exception("回滚失败")
+        return jsonify({"code": 500, "message": "回滚失败", "data": None}), 500
+    if current_app.config.get("DATA_READ_SOURCE") == "db":
+        refresh_rows(current_app)
     return jsonify(
         {"code": 200, "message": "success", "data": {"versionId": version_id, "restored": restored}}
     )

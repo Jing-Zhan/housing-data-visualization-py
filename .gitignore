@@ -17,6 +17,8 @@ env/
 *.db
 data/*.csv
 !data/sample_house.csv
+!data/kaggle_beijing_2017.csv
+!data/current_beijing_snapshot.csv
 
 # 模型与二进制
 *.pth
@@ -46,3 +48,5 @@ logs/
 *.log
 uploads/
 exports/
+/instance/
+/backend/instance/
