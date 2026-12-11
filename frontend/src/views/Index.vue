@@ -1,5 +1,9 @@
 <template>
   <section class="dashboard">
+    <div v-if="source" class="source-line">
+      <span>{{ sourceCaption }}</span>
+      <button class="bi-button" type="button" :disabled="loading" @click="load">{{loading?'读取中…':'重新读取'}}</button>
+    </div>
     <section class="dashboard-console bi-panel" aria-label="市场指标和操作">
       <div class="kpi-deck" :class="{'filters-open':filterOpen}">
         <button type="button" class="stat kpi-action filter-trigger" :class="{'is-active':filterOpen}"
@@ -30,14 +34,14 @@
               <button type="button" class="filter-close" @click="closeFilters" aria-label="收起筛选">收起 ×</button>
             </div>
             <div class="filter-expanded-controls">
-              <div v-for="f in filterDefs" :key="f.key" class="inline-filter multi-field">
+              <div v-for="f in visibleFilterDefs" :key="f.key" class="inline-filter multi-field">
                 <template v-if="isMultiKey(f.key)">
                   <button type="button" class="bi-field multi-trigger" :aria-expanded="openMulti===f.key?'true':'false'"
                     @click="openMulti=openMulti===f.key?'':f.key">{{ filterLabel(draftFilters,f.key) || f.placeholder }} <svg class="filter-select-chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
                 <path d="m3.5 6 4.5 4 4.5-4" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
               </svg></button>
                   <div v-if="openMulti===f.key" class="multi-popover" role="group" :aria-label="f.title">
-                    <label v-for="item in panelOptions(f.key)" :key="item.value" class="multi-option">
+                    <label v-for="item in openOptions" :key="item.value" class="multi-option">
                       <input type="checkbox" :checked="selectedValues(draftFilters,f.key).includes(item.value)"
                         :disabled="item.disabled" @change="setDraftChoice(f.key,item.value)">
                       <span>{{f.key==='year'?item.value+'年':item.value}} <small>{{item.count}} 套</small></span>
@@ -49,7 +53,7 @@
                   :disabled="f.key==='date' && selectedValues(draftFilters,'time').length!==1"
                   :aria-label="f.placeholder" @change="onFilterChange(f.key)">
                   <option value="">{{f.key==='date'&&selectedValues(draftFilters,'time').length!==1?'先选一个月份':f.placeholder}}</option>
-                  <option v-for="item in panelOptions(f.key)" :key="item.value" :value="item.value" :disabled="item.disabled">{{item.value}}（{{item.count}} 套）</option>
+                  <option v-for="item in selectOptions[f.key]" :key="item.value" :value="item.value" :disabled="item.disabled">{{item.value}}（{{item.count}} 套）</option>
                 </select>
               </div>
             </div>
@@ -70,7 +74,7 @@
     </div>
     <div v-else-if="!error" class="analysis-stage">
       <div class="analysis-behind" :class="{'is-covered':previewOpen}" :aria-hidden="previewOpen ? 'true' : 'false'">
-        <HousingInsightBoard :rows="rows" :filters="filters" :complete="complete" :price-bin-definitions="priceBinDefinitions" :brush-ranges="brushRanges"
+        <HousingInsightBoard :historical="historical" :rows="rows" :filters="filters" :complete="complete" :price-bin-definitions="priceBinDefinitions" :brush-ranges="brushRanges"
           @toggle-filter="toggleFilter" @clear-analysis-filters="clearAnalysisFilters" />
       </div>
       <transition name="preview-slide" @after-enter="refreshChartSizes" @after-leave="refreshChartSizes">
@@ -84,7 +88,7 @@
             </div>
           </div>
           <div class="table-scroll">
-            <table><thead><tr><th>区域</th><th>小区</th><th>户型</th><th>装修</th><th>面积</th><th>挂牌总价</th><th>挂牌日期</th><th>详情</th></tr></thead>
+            <table><thead><tr><th>区域</th><th>小区</th><th>户型</th><th>装修</th><th>面积</th><th>{{historical?'成交总价':'房源总价'}}</th><th>{{historical?'成交日期':'记录日期'}}</th><th>详情</th></tr></thead>
               <tbody v-if="filtered.length">
                 <tr v-for="(r,i) in filtered.slice(0,30)" :key="r.id || i">
                   <td>{{ r.department || '—' }}</td><td>{{ r.docHospital || '—' }}</td>
@@ -106,8 +110,8 @@
 
 <script>
 import HousingInsightBoard from '../components/HousingInsightBoard.vue';
-import { getChartRows, getOverview, getProfile, houseNumber } from '../api/housing';
-import { BLANK_FILTERS, filterDefinitions, cloneFilters, serializeFilters, filtersEqual, isMultiKey, selectedValues, hasSelection, toggleSelection, filterLabel, optionsForHousing, normalizedQuery, matchesHousing, withoutDimension, rowsWithoutDimension, buildPriceBinsFD, numericExtent, priceRangeDrift, distributionSelectionRange } from '../utils/housingFilters';
+import { getChartRows, houseNumber } from '../api/housing';
+import { BLANK_FILTERS, filterDefinitions, cloneFilters, serializeFilters, filtersEqual, isMultiKey, selectedValues, hasSelection, toggleSelection, filterLabel, housingFacetOptions, listingYear, normalizedQuery, matchesHousing, rowsWithoutDimension, buildPriceBinsFD, numericExtent, priceRangeDrift, distributionSelectionRange } from '../utils/housingFilters';
 
 export default {
   name: 'HousingDashboard',
@@ -121,8 +125,7 @@ export default {
       error: '',
       filterOpen: false,
       previewOpen: false,
-      overview: null,
-      profile: null,
+      source: null,
       filters: cloneFilters(BLANK_FILTERS),
       brushRanges: {areaBucket:null,ageBucket:null,priceBucket:null},
       draftFilters: cloneFilters(BLANK_FILTERS),
@@ -131,6 +134,24 @@ export default {
     };
   },
   computed: {
+    historical() { return !!this.source && this.source.recordKind === 'historical_transaction'; },
+    sourceCaption() {
+      if (this.historical) return `北京 · ${this.source.year} 年成交样本 · ${this.source.label}（离线）`;
+      if (this.source.recordKind === 'listing_snapshot') return `${this.source.label} · 采集于 ${this.source.collectedAt.slice(0,10)}（离线）`;
+      if (this.source.kind === 'mock') return '模拟数据 · 课程演示';
+      return this.source.label;
+    },
+    visibleFilterDefs() {
+      return this.filterDefs.filter(f=>f.key!=='year'||this.rows.some(listingYear)||hasSelection(this.draftFilters,'year'));
+    },
+    selectOptions() {
+      if (!this.filterOpen) return {};
+      return Object.fromEntries(this.visibleFilterDefs.filter(f=>!isMultiKey(f.key))
+        .map(f=>[f.key,housingFacetOptions(f.key,this.rows,this.draftFilters)]));
+    },
+    openOptions() {
+      return this.openMulti ? housingFacetOptions(this.openMulti,this.rows,this.draftFilters) : [];
+    },
     priceBinDefinitions() {
       const rows=rowsWithoutDimension(this.rows,this.filters,'priceBucket');
       // Freeze the price axis for as long as its own brush is active.
@@ -159,14 +180,11 @@ export default {
       const prices = this.filtered.map((x) => houseNumber(x.weight)).filter((x) => x !== null);
       const areas = this.filtered.map((x) => houseNumber(x.height)).filter((x) => x !== null);
       const average = (arr) => (arr.length ? (arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1) : '—');
-      const totalCount = (this.overview && this.overview.kpi && typeof this.overview.kpi.total === 'number')
-        ? this.overview.kpi.total
-        : this.total;
       return [
         { name: '匹配房源', value: this.filtered.length.toLocaleString('zh-CN'), note: '当前筛选结果', icon: '⌂' },
-        { name: '挂牌均价', value: average(prices), note: '万元 / 套', icon: '¥' },
+        { name: this.historical ? '成交均价' : '房源均价', value: average(prices), note: '万元 / 套', icon: '¥' },
         { name: '平均面积', value: average(areas), note: '平方米 / 套', icon: '▣' },
-        { name: '房源总量', value: totalCount.toLocaleString('zh-CN'), note: '后端返回的数据总量', icon: '▤' }
+        { name: '房源总量', value: this.total.toLocaleString('zh-CN'), note: '后端返回的数据总量', icon: '▤' }
       ];
     }
   },
@@ -201,7 +219,6 @@ export default {
     setDraftChoice(key,value){
       this.draftFilters=toggleSelection(this.draftFilters,key,value);
     },
-    matchRow(row,filters) { return matchesHousing(row,filters); },
     syncBrushRanges(filters){
       // Numeric intervals are the authoritative brush selection state; labels
       // remain for compatible URLs, form values and cross-page filtering.
@@ -211,7 +228,6 @@ export default {
         priceBucket:distributionSelectionRange(filters.priceBucket)
       };
     },
-    optionsFor(key) { return optionsForHousing(key,this.rows,this.filters); },
     number(v, unit) {
       const n = houseNumber(v);
       return n === null ? '—' : `${n} ${unit}`;
@@ -223,20 +239,6 @@ export default {
     closeFilters(){this.draftFilters=cloneFilters(this.filters);this.filterOpen=false;this.openMulti='';},
     resetDraftFilters(){this.draftFilters=cloneFilters(BLANK_FILTERS);this.applyFilters();},
     applyFilters(){this.syncBrushRanges(this.draftFilters);this.filters=cloneFilters(this.draftFilters);this.filterOpen=false;this.openMulti='';},
-    panelOptions(key){
-      const own=withoutDimension(this.draftFilters,key);
-      const base=rowsWithoutDimension(this.rows,this.draftFilters,key);
-      const histogram=['ageBucket','areaBucket','priceBucket'].includes(key);
-      let options=optionsForHousing(key,histogram?base:this.rows,this.draftFilters);
-      if(histogram && !base.length)options=optionsForHousing(key,this.rows,this.draftFilters);
-      options=[...new Set(options.concat(selectedValues(this.draftFilters,key)))];
-      // Preserve selected options even when the cascade turns them into a zero.
-      return options.map(value=>{
-        const next={...own,[key]:isMultiKey(key)?[value]:value};
-        const count=this.rows.filter(row=>matchesHousing(row,next)).length;
-        return {value,count,disabled:count===0 && !selectedValues(this.draftFilters,key).includes(value)};
-      });
-    },
     togglePreview() {
       this.previewOpen = !this.previewOpen;
       this.$nextTick(this.refreshChartSizes);
@@ -281,22 +283,14 @@ export default {
     async load() {
       this.loading = true;
       this.error = '';
-      this.rows = [];
-      this.total = 0;
-      this.complete = false;
       const id = this.requestId = (this.requestId || 0) + 1;
-      getOverview().then((d) => { if (this.requestId === id) this.overview = d; }).catch(() => {});
-      getProfile().then((d) => { if (this.requestId === id) this.profile = d; }).catch(() => {});
       try {
-        const res = await getChartRows((rows, total) => {
-          if (id !== this.requestId) return;
-          this.rows = rows;
-          this.total = total;
-        }, 5000);
+        const res = await getChartRows();
         if (id === this.requestId) {
           this.rows = res.rows;
           this.total = res.total;
           this.complete = res.complete;
+          this.source = res.source;
         }
       } catch (e) {
         if (id === this.requestId) this.error = e.message;
@@ -309,6 +303,7 @@ export default {
 </script>
 
 <style scoped>
+.source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 .dashboard {min-width:0;}
 .dashboard .dashboard-console {margin:0 0 13px!important;padding:0!important;background:transparent!important;border:0!important;box-shadow:none!important;overflow:visible!important;}
 .kpi-deck {position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;min-width:0;isolation:isolate;}
@@ -370,6 +365,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* Flat KPI deck with centered typography and a genuine slide-in filter sheet. */
 .dashboard .kpi-deck {overflow:hidden;border-radius:15px;}
 .dashboard .stat {height:112px!important;min-height:112px!important;padding:12px 10px!important;align-items:center;justify-content:center!important;text-align:center!important;gap:2px;}
@@ -388,11 +384,13 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 .dashboard .filter-main.has-selection strong{-webkit-line-clamp:unset!important;display:block!important;max-height:73px!important;overflow:hidden!important;line-height:1.18!important;font-size:clamp(11px,.88vw,14px)!important;overflow-wrap:anywhere!important;}
 .dashboard .filter-main.many-selection strong{font-size:clamp(10px,.76vw,12px)!important;line-height:1.15!important;}
 </style>
 
 <style scoped>
+.source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* Fixed-height KPI deck in both states. No expansion-induced height changes. */
 .dashboard .kpi-deck,
 .dashboard .kpi-deck.filters-open {
@@ -548,6 +546,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 
 
 <style scoped>
+.source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* KPI card typography: use the full height, with the pictogram at top-left. */
 .dashboard .kpi-deck .stat {
   box-sizing: border-box;
@@ -690,6 +689,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* Stable, content-specific KPI composition. Do not let numeric formatting affect filter chips. */
 .dashboard .kpi-deck .stat {
   overflow: hidden;
@@ -787,6 +787,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* Align all four KPI cards to the filter card's original title and icon. */
 .dashboard .kpi-deck .stat {
   padding: 10px 12px !important;
@@ -829,6 +830,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* Filter panel action hierarchy; the close control remains in its title group. */
 .dashboard .filter-expanded-actions {
   gap: 8px !important;
@@ -875,6 +877,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 .dashboard .multi-field{position:relative;flex:0 0 112px;min-width:112px;width:112px}
 .dashboard .multi-field .bi-field{width:100%;min-width:0;height:36px!important;min-height:36px!important;text-align:left}
 .dashboard .multi-trigger{display:flex;justify-content:space-between;align-items:center;gap:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
@@ -889,6 +892,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* Multi-select lists must not be clipped by the KPI deck's legacy overflow mask. */
 .dashboard .kpi-deck.filters-open{overflow:visible!important}
 .dashboard .filter-expanded{z-index:90!important}
@@ -899,6 +903,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* Multi-select dropdowns are allowed to leave the 148px floating filter panel.
    Raise the whole parent layer above the analysis stage, not merely the menu. */
 .dashboard .dashboard-console {
@@ -956,6 +961,7 @@ th {background:var(--shell-inset);color:var(--shell-muted);font-weight:600;}
 </style>
 
 <style scoped>
+.source-line {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;color:var(--shell-text);font-size:13px;}
 /* The same vector chevron as a native select, not a text glyph or border corner. */
 .dashboard .multi-trigger {
   display: flex !important;

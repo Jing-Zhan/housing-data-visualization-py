@@ -50,7 +50,7 @@
       <div v-if="loading" class="message">正在查询房源…</div>
       <div class="table-scroll" v-if="!loading && !error">
         <table><thead><tr>
-          <th>区域 / 小区</th><th>户型</th><th>装修</th><th>面积</th><th>房龄</th><th>总价</th><th>挂牌日期</th><th>详情</th><th>操作</th>
+          <th>区域 / 小区</th><th>户型</th><th>装修</th><th>面积</th><th>房龄</th><th>总价</th><th>记录日期</th><th>详情</th><th>操作</th>
         </tr></thead>
         <tbody>
           <tr v-for="(r,i) in rows" :key="(r.detailUrl||'row')+i">
@@ -80,12 +80,12 @@
       </div>
     </div>
     <HouseCompareFloat ref="compareFloat" />
-    <div class="footnote">当前使用后端 offset/limit 分页和筛选；模拟数据只用于课程功能演示，不代表真实挂牌市场行情。</div>
+    <div class="footnote">记录日期与总价的业务含义取决于数据源，历史成交样本对应成交日期与成交总价。</div>
   </section>
 </template>
 
 <script>
-import { getCases, houseNumber } from '../api/housing';
+import { getChartRows, getCases, houseNumber } from '../api/housing';
 import HouseCompareFloat from '../components/HouseCompareFloat.vue';
 import { BLANK_FILTERS, filterDefinitions, cloneFilters, serializeFilters, isMultiKey, selectedValues, toggleSelection, filterLabel, optionsForHousing, normalizedQuery, matchesHousing, serverParams, hasClientFilters } from '../utils/housingFilters';
 const MAX_SCAN=5000;
@@ -129,7 +129,7 @@ export default {
       else this.load();
     },
     async getOptions(){
-      try{const res=await getCases({offset:0,limit:200});this.filterOptions=res.items;}
+      try{const res=await getChartRows();this.filterOptions=res.rows;}
       catch(e){this.filterOptions=[];}
     },
     isMultiKey,selectedValues,filterLabel,

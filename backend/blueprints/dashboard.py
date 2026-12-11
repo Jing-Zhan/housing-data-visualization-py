@@ -6,7 +6,7 @@ from datetime import datetime
 
 from flask import Blueprint, current_app, jsonify, request
 
-from backend.runtime import get_profile, get_rows
+from backend.runtime import SOURCE_KEY, get_profile, get_rows
 from backend.services import chart_service, kpi_service
 
 bp = Blueprint("dashboard", __name__, url_prefix="/api/dashboard")
@@ -53,3 +53,18 @@ def cases():
             },
         }
     )
+
+
+@bp.get("/snapshot")
+def snapshot():
+    """Return a bounded batch for dashboard filtering and its actual read source."""
+    rows = get_rows(current_app)
+    return jsonify({
+        "code": 200, "message": "success",
+        "data": {
+            "items": rows[:5000],
+            "total": len(rows),
+            "complete": len(rows) <= 5000,
+            "source": current_app.extensions[SOURCE_KEY],
+        },
+    })

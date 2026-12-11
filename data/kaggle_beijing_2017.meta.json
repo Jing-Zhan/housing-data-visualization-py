@@ -8,6 +8,7 @@
   "source_encoding": "gbk",
   "record_kind": "historical_transaction",
   "trade_year": 2017,
+  "city": "bj",
   "rows": 5000,
   "generated_at": "2026-12-06T23:24:21",
   "output_sha256": "903027091448f802c382c4e1934e5d34d3a325240fca25b907c7f2c60e5321fa",

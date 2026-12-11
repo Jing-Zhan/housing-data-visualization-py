@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from flask import Flask
@@ -13,6 +16,7 @@ from backend.domain.profile import DomainProfile
 PROFILE_KEY = "domain_profile"
 ADAPTER_KEY = "data_adapter"
 ROWS_KEY = "data_rows"
+SOURCE_KEY = "housing_read_source"
 
 
 def init_runtime(app: Flask) -> DomainProfile:
@@ -23,6 +27,7 @@ def init_runtime(app: Flask) -> DomainProfile:
     app.extensions[PROFILE_KEY] = profile
     app.extensions[ADAPTER_KEY] = adapter
     app.extensions[ROWS_KEY] = None
+    app.extensions[SOURCE_KEY] = {}
     return profile
 
 
@@ -75,16 +80,53 @@ def get_rows(app: Flask, limit: Optional[int] = None, refresh: bool = False) -> 
 
             repo = CaseRepository(app.config["DB_CONFIG"])
             if repo.ping():
-                rows = repo.list_cases(limit=limit or 5000)
+                rows = repo.list_cases(limit=5000)
                 if rows:
                     app.extensions[ROWS_KEY] = rows
-                    return rows
+                    app.extensions[SOURCE_KEY] = {"kind": "db", "label": "本地数据库"}
+                    return rows if limit is None else rows[:limit]
         except Exception:
             app.logger.warning("读取数据库失败，回退到适配器数据")
 
-    rows = fetch_from_adapter(app, limit=limit)
+    rows = fetch_from_adapter(app)
+    adapter = get_adapter(app)
+    source = {"kind": adapter.key, "label": adapter.label}
+    if adapter.key == "csv":
+        source.update(csv_source(Path(adapter.options["path"])))
+        if source.get("year"):
+            rows = [{**row, "year": source["year"]} for row in rows]
     app.extensions[ROWS_KEY] = rows
-    return rows
+    app.extensions[SOURCE_KEY] = source
+    return rows if limit is None else rows[:limit]
+
+
+def csv_source(path: Path) -> dict:
+    """Read provenance attached to this file, without assigning years to other datasets."""
+    try:
+        meta = json.loads(path.with_suffix(".meta.json").read_text(encoding="utf-8"))
+        if not isinstance(meta, dict):
+            return {}
+        checksum = meta.get("output_sha256")
+        if checksum:
+            raw = path.read_bytes()
+            canonical = raw.replace(b"\r\n", b"\n")
+            if not any(hashlib.sha256(content).hexdigest() == checksum for content in
+                       (raw, canonical, canonical.replace(b"\n", b"\r\n"))):
+                return {}
+    except (OSError, ValueError):
+        return {}
+    historical = meta.get("record_kind") == "historical_transaction"
+    year = meta.get("trade_year")
+    collected_at = meta.get("collected_at")
+    if not historical and isinstance(collected_at, str) and collected_at[:4].isdigit():
+        year = int(collected_at[:4])
+    return {
+        "label": meta.get("source") or "离线文件",
+        "recordKind": "historical_transaction" if historical else "listing_snapshot" if collected_at else "file",
+        "year": year if type(year) is int and 1900 <= year <= 2099 else None,
+        "city": meta.get("city"),
+        "collectedAt": collected_at,
+    }
 
 
 def fetch_from_adapter(app: Flask, limit: Optional[int] = None) -> List[Dict[str, Any]]:

@@ -47,23 +47,10 @@ export function houseNumber(value) {
   const n = Number(String(value).replace(/[,\s㎡万]/g,''));
   return Number.isFinite(n) ? n : null;
 }
-/**
- * Full scan is optional and capped: dashboard loads a first page immediately,
- * then asynchronously enriches its analytical charts. Never make claims that
- * partial results represent the entire database.
- */
-export async function getChartRows(onProgress, maxRows=5000) {
-  const pageSize=500;
-  const first=await getCases({offset:0,limit:200});
-  let rows=first.items.slice(), total=first.total;
-  if (onProgress) onProgress(rows.slice(),total,false);
-  let offset=rows.length;
-  while (offset < total && offset < maxRows) {
-    const batch=await getCases({offset,limit:Math.min(pageSize,maxRows-offset)});
-    if (!batch.items.length) break;
-    rows=rows.concat(batch.items);
-    offset=rows.length;
-    if (onProgress) onProgress(rows.slice(),total,false);
-  }
-  return {rows,total,complete:rows.length>=total};
+export async function getChartRows() {
+  try {
+    const data = unwrap(await client.get('/dashboard/snapshot'));
+    if (!Array.isArray(data.items)) throw new Error('房源快照数据格式错误');
+    return {rows: Object.freeze(data.items), total: data.total, complete: data.complete, source: data.source};
+  } catch (e) { throw friendly(e); }
 }

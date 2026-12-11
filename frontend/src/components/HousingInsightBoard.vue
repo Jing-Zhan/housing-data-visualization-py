@@ -81,11 +81,11 @@
       <div class="bottom-split-group">
         <article class="insight-card small-insight month-insight">
           <div class="insight-head compact-head">
-            <strong>挂牌月份统计</strong>
+            <strong>{{historical?'成交月份统计':'记录月份统计'}}</strong>
           <button v-if="hasSelection(filters,'time')" class="mini-link" @click="clearCategory('time')">清除</button>
           </div>
           <div v-if="monthRanks.length" ref="monthChart" class="month-chart"></div>
-          <p v-else class="empty-mini">当前条件下暂无挂牌月份数据</p>
+          <p v-else class="empty-mini">当前条件下暂无月份数据</p>
         </article>
 
         <article class="insight-card small-insight decor-insight">
@@ -126,7 +126,7 @@
 
       <article class="insight-card small-insight price-insight">
         <div class="insight-head compact-head">
-          <strong>挂牌总价分布</strong>
+          <strong>{{historical?'成交总价分布':'房源总价分布'}}</strong>
           <button v-if="filters.priceBucket" class="mini-link" @click="toggleFilter('priceBucket', filters.priceBucket)">清除</button>
         </div>
         <div v-if="priceRanks.length" class="price-bars" :class="{dense:priceRanks.length>10}" :style="{'--bin-count':priceRanks.length}">
@@ -137,7 +137,7 @@
             <span>{{ r.name }}</span>
           </button>
         </div>
-        <p v-else class="empty-mini">当前条件下暂无挂牌总价数据</p>
+        <p v-else class="empty-mini">当前条件下暂无总价数据</p>
       </article>
 
       <article class="insight-card small-insight extra-insight">
@@ -170,6 +170,7 @@ const norm = normalizeDistrict;
 export default {
   name: 'HousingInsightBoard',
   props: {
+    historical: Boolean,
     rows: { type: Array, default: () => [] },
     filters: { type: Object, default: () => ({}) },
     complete: { type: Boolean, default: false },
@@ -183,16 +184,14 @@ export default {
       mapError: '',
       mapSource: '',
       mapGeo: null,
-      mapChart: null,
-      monthChart: null,
-      extraChart: null,
       selectedChart: 'layout',
       focusMode: {department:false,type:false,gender:false,time:false,ageBucket:false,areaBucket:false,priceBucket:false,keyword:false},
       extraChartOptions: [
         { id: 'layout', title: '户型分布' },
-        { id: 'words', title: '卖点关键词' }
+        { id: 'words', title: '卖点关键词' },
+        { id: 'average', title: '月度均价走势' },
+        { id: 'scatter', title: '面积与总价散点' }
       ],
-      resizeObserver: null,
       themeListener: null,
       palette: ['#9D90F2', '#E6B5D0', '#C9C6D0', '#8079D6']
     };
@@ -232,37 +231,7 @@ export default {
     maxRank() { return Math.max(1, ...this.rankedRegions.map((r) => r.value)); },
     layoutRanks() { return this.categoryCounts('type', row=>row.type); },
     maxLayout() { return Math.max(1, ...this.layoutRanks.map((r) => r.value)); },
-    monthRanks() {
-      // Other filters (including year) apply, but the month brush does not remove
-      // its own category before drawing the chart.
-      const rows=this.rowsFor('time');
-      const withYear=rows.filter(row=>listingYear(row) && this.monthBucket(row.time));
-      const withoutYear=rows.filter(row=>!listingYear(row) && this.monthBucket(row.time));
-      const result=[];
-      const years=[...new Set(withYear.map(row=>listingYear(row)))].sort();
-      years.forEach(year=>{
-        const yearRows=withYear.filter(row=>listingYear(row)===year);
-        // Include January as a timeline anchor for the year label.
-        const months=new Set(yearRows.map(row=>parseInt(this.monthBucket(row.time),10)));
-        months.add(1);
-        [...months].sort((a,b)=>a-b).forEach(month=>{
-          const m=month+'月';
-          result.push({
-            name: year+'-'+String(month).padStart(2,'0'),
-            year, month:m,
-            value:yearRows.filter(row=>this.monthBucket(row.time)===m).length
-          });
-        });
-      });
-      if (withoutYear.length && !hasSelection(this.filters,'year')) {
-        const months=[...new Set(withoutYear.map(row=>parseInt(this.monthBucket(row.time),10)))].sort((a,b)=>a-b);
-        months.forEach(month=>{
-          const m=month+'月';
-          result.push({name:m,year:'',month:m,value:withoutYear.filter(row=>this.monthBucket(row.time)===m).length});
-        });
-      }
-      return result;
-    },
+    monthRanks() { return this.monthlyStats(this.rowsFor('time')); },
     ageBins() { return this.stableDistributionBins('ageBucket','age','年'); },
     areaBins() { return this.stableDistributionBins('areaBucket','height','㎡'); },
     priceBins(){ return this.priceBinDefinitions.length ? this.priceBinDefinitions : buildPriceBinsFD(this.rowsFor('priceBucket').length?this.rowsFor('priceBucket'):this.rows); },
@@ -298,8 +267,8 @@ export default {
     }
   },
   watch: {
-    rows() { this.$nextTick(() => { this.refreshMap(); this.refreshMonthChart(); this.refreshExtra(); }); },
-    filters: { deep: true, handler() { this.$nextTick(() => { this.refreshMap(); this.refreshMonthChart(); this.refreshExtra(); }); } },
+    rows: 'scheduleChartUpdate',
+    filters: 'scheduleChartUpdate',
     mapMetric() { this.$nextTick(this.refreshMap); }
   },
   mounted() {
@@ -308,30 +277,61 @@ export default {
     this.themeListener = () => { this.refreshMap(); this.refreshMonthChart(); this.refreshExtra(); };
     window.addEventListener('housing-theme-change', this.themeListener);
     this.resizeListener = () => {
-      if (this.mapChart) this.mapChart.resize();
-      if (this.monthChart) this.monthChart.resize();
-      if (this.extraChart) this.extraChart.resize();
+      if (this.resizeFrame) return;
+      this.resizeFrame = requestAnimationFrame(() => {
+        this.resizeFrame = null;
+        [this._mapChart,this._monthChart,this._extraChart].forEach(chart=>{if(chart)chart.resize();});
+      });
     };
     window.addEventListener('resize', this.resizeListener);
     if (window.ResizeObserver) {
-      this.resizeObserver = new ResizeObserver(this.resizeListener);
-      this.resizeObserver.observe(this.$el);
+      this._resizeObserver = new ResizeObserver(this.resizeListener);
       [this.$refs.map, this.$refs.monthChart, this.$refs.extraChart]
         .forEach(element => this.observeChartSurface(element));
     }
   },
   beforeDestroy() {
+    cancelAnimationFrame(this.chartFrame);
+    cancelAnimationFrame(this.resizeFrame);
     window.removeEventListener('housing-theme-change', this.themeListener);
     window.removeEventListener('resize', this.resizeListener);
-    if (this.resizeObserver) this.resizeObserver.disconnect();
-    if (this.mapChart) this.mapChart.dispose();
-    if (this.monthChart) this.monthChart.dispose();
-    if (this.extraChart) this.extraChart.dispose();
+    if (this._resizeObserver) this._resizeObserver.disconnect();
+    if (this._mapChart) this._mapChart.dispose();
+    if (this._monthChart) this._monthChart.dispose();
+    if (this._extraChart) this._extraChart.dispose();
   },
   methods: {
+    scheduleChartUpdate() {
+      if (this.chartFrame) return;
+      this.chartFrame = requestAnimationFrame(() => {
+        this.chartFrame = null;
+        this.refreshMap();
+        this.refreshMonthChart();
+        this.refreshExtra();
+      });
+    },
+    motion() {
+      return {animation:!window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        animationDuration:220, animationDurationUpdate:300, animationEasingUpdate:'cubicOut'};
+    },
+    monthlyStats(rows) {
+      const buckets = new Map();
+      rows.forEach(row=>{
+        const month = this.monthBucket(row.time);
+        if (!month) return;
+        const year = listingYear(row);
+        const name = year ? year+'-'+String(parseInt(month,10)).padStart(2,'0') : month;
+        const item = buckets.get(name) || {name,year,month,value:0,priceSum:0,priced:0};
+        const price = houseNumber(row.weight);
+        item.value++;
+        if(price !== null){item.priceSum+=price;item.priced++;}
+        buckets.set(name,item);
+      });
+      return [...buckets.values()].sort((a,b)=>a.year.localeCompare(b.year)||parseInt(a.month,10)-parseInt(b.month,10));
+    },
     observeChartSurface(element) {
       // Chart surfaces can resize while the dashboard root remains unchanged.
-      if (element && this.resizeObserver) this.resizeObserver.observe(element);
+      if (element && this._resizeObserver) this._resizeObserver.observe(element);
     },
     monthBucket(value) { return listingMonth(value); },
     dateBucket(value) { return listingDay(value); },
@@ -447,6 +447,15 @@ export default {
       };
     },
     getExtraData(id) {
+      if (id === 'average') {
+        return this.monthlyStats(this.rowsFor()).filter(item=>item.priced);
+      }
+      if (id === 'scatter') {
+        const points = this.rowsFor().map(row=>[houseNumber(row.height),houseNumber(row.weight)])
+          .filter(point=>point.every(value=>value!==null));
+        const stride = Math.max(1, Math.ceil(points.length/600));
+        return points.filter((_,index)=>index%stride===0);
+      }
       if (id === 'layout') {
         return this.focusValues(this.layoutRanks,'type');
       }
@@ -460,14 +469,14 @@ export default {
     },
     refreshMonthChart() {
       if (!this.monthRanks.length) {
-        if (this.monthChart) { this.monthChart.clear(); }
+        if (this._monthChart) { this._resizeObserver?.unobserve(this._monthChart.getDom()); this._monthChart.dispose(); this._monthChart=null; }
         return;
       }
       if (!this.$refs.monthChart) return;
-      if (!this.monthChart) {
-        this.monthChart = echarts.init(this.$refs.monthChart);
+      if (!this._monthChart) {
+        this._monthChart = echarts.init(this.$refs.monthChart);
         this.observeChartSurface(this.$refs.monthChart);
-        this.monthChart.on('click', (params) => {
+        this._monthChart.on('click', (params) => {
           if (params && params.data && params.data.month) this.toggleFilter('time', params.data.month);
         });
       }
@@ -475,7 +484,8 @@ export default {
       const axisColor = dark ? '#b8c3dc' : '#72809b';
       const data = this.monthRanks;
       const activeName = selectedValues(this.filters,'time');
-      this.monthChart.setOption({
+      this._monthChart.setOption({
+        ...this.motion(),
         backgroundColor: 'transparent',
         grid: { left: 12, right: 18, top: 34, bottom: 25, containLabel: true },
         tooltip: {
@@ -498,13 +508,13 @@ export default {
             color: axisColor, fontSize: 10,
             interval: (i) => {
               const item=data[i];
-              return item && (item.month==='1月' ||
+              return item && ((i===0 || data[i-1].year!==item.year) ||
                 (data.length <= 12 || (parseInt(item.month,10)%3===0)));
             }, hideOverlap: true,
             formatter: (value, i) => {
               const item=data[i];
               if(!item)return value;
-              if(item.year && item.month==='1月')return '1月\n'+item.year+'年';
+              if(item.year && (i===0 || data[i-1].year!==item.year))return item.month+'\n'+item.year+'年';
               return item.month;
             }
           },
@@ -538,22 +548,20 @@ export default {
             color: axisColor
           }
         }]
-      }, true);
-      this.monthChart.resize();
+      }, {lazyUpdate:true});
     },
     refreshExtra() {
       if (!this.$refs.extraChart) {
-        if(this.extraChart){this.extraChart.dispose();this.extraChart=null;}
+        if(this._extraChart){this._resizeObserver?.unobserve(this._extraChart.getDom());this._extraChart.dispose();this._extraChart=null;}
         return;
       }
-      this.observeChartSurface(this.$refs.extraChart);
-      if(this.extraChart && this.extraChart.getDom()!==this.$refs.extraChart){
-        this.extraChart.dispose();this.extraChart=null;
+      if(this._extraChart && this._extraChart.getDom()!==this.$refs.extraChart){
+        this._resizeObserver?.unobserve(this._extraChart.getDom());this._extraChart.dispose();this._extraChart=null;
       }
-      if (!this.extraChart) {
-        this.extraChart = echarts.init(this.$refs.extraChart);
+      if (!this._extraChart) {
+        this._extraChart = echarts.init(this.$refs.extraChart);
         this.observeChartSurface(this.$refs.extraChart);
-        this.extraChart.on('click', (params) => {
+        this._extraChart.on('click', (params) => {
           if (!params || !params.name || params.name==='其他') return;
           if (this.selectedChart === 'layout') this.toggleFilter('type', params.name);
           if (this.selectedChart === 'words') this.toggleFilter('keyword', params.name);
@@ -562,8 +570,27 @@ export default {
       const dark = document.documentElement.getAttribute('data-theme') === 'dark';
       const axisColor = dark ? '#b8c3dc' : '#72809b';
       const data = this.extraData;
+      const modeChanged = this.lastExtraMode !== this.selectedChart;
+      this.lastExtraMode = this.selectedChart;
+      if (this.selectedChart === 'average' || this.selectedChart === 'scatter') {
+        const scatter = this.selectedChart === 'scatter';
+        this._extraChart.setOption({
+          ...this.motion(),
+          grid:{left:12,right:20,top:28,bottom:16,containLabel:true},
+          tooltip:{trigger:scatter?'item':'axis',renderMode:'richText'},
+          xAxis:scatter ? {type:'value',name:'㎡',axisLabel:{color:axisColor}}
+            : {type:'category',data:data.map(item=>item.name),axisLabel:{color:axisColor}},
+          yAxis:{type:'value',name:'万元',axisLabel:{color:axisColor}},
+          series:[{type:scatter?'scatter':'line',name:scatter?'面积 / 总价':'月度均价',
+            symbolSize:scatter?6:9,smooth:!scatter,
+            data:scatter?data:data.map(item=>Number((item.priceSum/item.priced).toFixed(1))),
+            itemStyle:{color:'#9D90F2'}}]
+        }, {notMerge:modeChanged,lazyUpdate:true});
+        return;
+      }
       const activeName = selectedValues(this.filters,this.selectedChart==='layout'?'type':'keyword');
-      this.extraChart.setOption({
+      this._extraChart.setOption({
+        ...this.motion(),
         backgroundColor: 'transparent',
         grid: { left: 12, right: 15, top: 18, bottom: 16, containLabel: true },
         tooltip: {
@@ -607,6 +634,7 @@ export default {
           barMaxWidth: 18,
           showBackground:true,backgroundStyle:{color:'transparent',borderColor:'#847e9e',borderType:'dashed',borderWidth:1},
           data: data.map((item) => ({
+            name: item.name,
             value: item.value,
             itemStyle: {
               color: item.name==='其他'?'#8f95a8':(activeName.includes(item.name) ? '#E6B5D0' : '#9D90F2'),
@@ -616,8 +644,7 @@ export default {
           })),
           label: { show: false }
         }]
-      }, true);
-      this.extraChart.resize();
+      }, {notMerge:modeChanged,lazyUpdate:true});
     },
     async loadBoundary() {
       this.mapError = '';
@@ -633,13 +660,13 @@ export default {
         this.mapError = err.message || '地图边界加载失败';
       }
     },
-    resetView() { resetMapView(this.mapChart); },
+    resetView() { resetMapView(this._mapChart); },
     refreshMap() {
       if (!this.mapReady || !this.$refs.map || !this.mapGeo) return;
-      if (!this.mapChart) {
-        this.mapChart = echarts.init(this.$refs.map, null, { devicePixelRatio: Math.min((window.devicePixelRatio || 1) * 1.5, 3) });
+      if (!this._mapChart) {
+        this._mapChart = echarts.init(this.$refs.map, null, { devicePixelRatio: Math.min((window.devicePixelRatio || 1) * 1.5, 3) });
         this.observeChartSurface(this.$refs.map);
-        this.mapChart.on('click', (p) => { if (p.name) this.toggleFilter('department', norm(p.name)); });
+        this._mapChart.on('click', (p) => { if (p.name) this.toggleFilter('department', norm(p.name)); });
       }
       const dark = document.documentElement.getAttribute('data-theme') === 'dark';
       const ink = dark ? '#cfc9e8' : '#4d4b67';
@@ -656,8 +683,9 @@ export default {
       const values = data.filter((r) => r.value !== null).map((r) => r.value);
       const max = Math.max(1, ...values);
       const min = values.length ? Math.min(...values) : 0;
-      const view = readMapView(this.mapChart);
-      this.mapChart.setOption({
+      const view = readMapView(this._mapChart);
+      this._mapChart.setOption({
+        ...this.motion(),
         backgroundColor: 'transparent',
         tooltip: {
           trigger: 'item',
@@ -698,8 +726,7 @@ export default {
           emphasis: { label: { show: true }, itemStyle: { areaColor: '#D8B4E3' } },
           data
         }]
-      }, true);
-      this.mapChart.resize();
+      }, {lazyUpdate:true});
     }
   }
 };
@@ -1293,4 +1320,11 @@ export default {
   white-space: nowrap;
 }
 .insights-board .decor-insight .decor-list { margin-top: 7px !important; }
+</style>
+
+<style scoped>
+@media (prefers-reduced-motion: no-preference) {
+  .price-bar-wrap i {transition:height 300ms ease-out;}
+  .percent-track span {transition:width 300ms ease-out,opacity 160ms ease-out;}
+}
 </style>

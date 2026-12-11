@@ -112,28 +112,27 @@ export function priceRangeDrift(oldExtent, nextExtent) {
   return Math.max(Math.abs(nextExtent.min-oldExtent.min),Math.abs(nextExtent.max-oldExtent.max))/span;
 }
 
-export const LISTING_YEARS = Array.from({length:11},(_,i)=>String(2020+i));
 export function listingYear(row) {
   if (!row || typeof row !== 'object') return '';
   const explicit = row.listingYear ?? row.year ?? row.listing_year ?? row.listedYear;
   if (explicit !== null && explicit !== undefined && String(explicit).trim()) {
-    const y=String(explicit).trim().match(/^(20\d{2})$/);
+    const y=String(explicit).trim().match(/^((?:19|20)\d{2})$/);
     return y ? y[1] : '';
   }
   const text=String(row.time || '').trim();
-  const match=text.match(/^(20\d{2})[-./年](\d{1,2})(?:[-./月](\d{1,2}))?/);
+  const match=text.match(/^((?:19|20)\d{2})[-./年](\d{1,2})(?:[-./月](\d{1,2}))?/);
   return match ? match[1] : '';
 }
 export function listingMonth(value){
   const text=String(value||'').trim();
-  const full=text.match(/^20\d{2}[-./年](\d{1,2})(?:[-./月]|$)/);
+  const full=text.match(/^(?:19|20)\d{2}[-./年](\d{1,2})(?:[-./月]|$)/);
   const simple=text.match(/^(\d{1,2})(?:[.\-/月]|$)/);
   const result=full||simple;
   return result && +result[1]>=1 && +result[1]<=12 ? `${+result[1]}月` : '';
 }
 export function listingDay(value){
   const text=String(value||'').trim();
-  const full=text.match(/^20\d{2}[-./年]\d{1,2}[-./月](\d{1,2})(?:日|$)/);
+  const full=text.match(/^(?:19|20)\d{2}[-./年]\d{1,2}[-./月](\d{1,2})(?:日|$)/);
   const simple=text.match(/^\d{1,2}[.\-/](\d{1,2})(?:日|$)/);
   const match=full||simple;
   return match && +match[1]>=1 && +match[1]<=31 ? `${+match[1]}日` : '';
@@ -224,8 +223,8 @@ export function matchesHousing(row,filters){
 export function optionsForHousing(key,rows,filters){
   const f=filters||{};
   if(key==='date'){const months=selectedValues(f,'time');return months.length===1?Array.from({length:maxDays(months[0])},(_,i)=>`${i+1}日`):[];}
-  if(key==='year')return LISTING_YEARS;
-  if(key==='time')return Array.from({length:12},(_,i)=>`${i+1}月`);
+  if(key==='year')return [...new Set(rows.map(listingYear).filter(Boolean))].sort();
+  if(key==='time')return [...new Set(rows.map(row=>listingMonth(row.time)).filter(Boolean))].sort((a,b)=>parseInt(a,10)-parseInt(b,10));
   if(key==='ageBucket')return [...new Set(buildDistributionBins(rows,'age','年').map(b=>b.name).concat(f.ageBucket?[f.ageBucket]:[]))];
   if(key==='areaBucket')return [...new Set(buildDistributionBins(rows,'height','㎡').map(b=>b.name).concat(f.areaBucket?[f.areaBucket]:[]))];
   if(key==='priceBucket')return [...new Set(buildPriceBinsFD(rows).map(b=>b.name).concat(f.priceBucket?[f.priceBucket]:[]))];
@@ -270,4 +269,30 @@ export function normalizedQuery(query){
     return value;
   });
   return result;
+}
+
+
+export function housingFacetOptions(key, rows, filters) {
+  const base = rowsWithoutDimension(rows, filters, key);
+  const selected = selectedValues(filters, key);
+  const numeric = {ageBucket:'age', areaBucket:'height', priceBucket:'weight'};
+  const options = optionsForHousing(key, numeric[key] && base.length ? base : rows, filters);
+  const values = [...new Set([...options, ...selected])];
+  const getters = {year:listingYear, time:row=>listingMonth(row.time), date:row=>listingDay(row.time)};
+  const getter = getters[key] || (row=>String(row[key] || ''));
+  const counts = new Map();
+  if (!numeric[key] && key !== 'keyword') {
+    base.forEach(row => {
+      const value = getter(row);
+      counts.set(value, (counts.get(value) || 0) + 1);
+    });
+  }
+  return values.flatMap(value => {
+    let count = counts.get(value) || 0;
+    if (numeric[key]) count = base.filter(row=>matchesDistributionBin(row[numeric[key]],value,
+      {ageBucket,areaBucket,priceBucket}[key])).length;
+    if (key === 'keyword') count = base.filter(row=>String(row.content||'').includes(value)).length;
+    if (!count && !selected.includes(value) && ['year','time','date'].includes(key)) return [];
+    return [{value,count,disabled:!count&&!selected.includes(value)}];
+  });
 }

@@ -19,12 +19,12 @@
       <div class="region-kpi-grid">
         <div class="region-kpi"><span>筛选条件</span><strong>{{ activeFilterCount ? activeFilterCount+' 项' : '全部' }}</strong></div>
         <div class="region-kpi"><span>匹配房源</span><strong>{{ filteredRows.length.toLocaleString('zh-CN') }}</strong><small>套</small></div>
-        <div class="region-kpi"><span>平均挂牌总价</span><strong>{{ averagePrice }}</strong><small>万元 / 套</small></div>
+        <div class="region-kpi"><span>平均总价</span><strong>{{ averagePrice }}</strong><small>万元 / 套</small></div>
         <div class="region-kpi"><span>覆盖区域</span><strong>{{ covered }}</strong><small>个区县</small></div>
       </div>
       <div class="region-filter-grid">
         <label class="field-stack"><span>地图着色</span>
-          <select v-model="metric" @change="updateMap"><option value="count">房源数量（套）</option><option value="price">平均挂牌总价（万元）</option></select>
+          <select v-model="metric" @change="updateMap"><option value="count">房源数量（套）</option><option value="price">平均总价（万元）</option></select>
         </label>
         <div v-for="f in definitions" :key="f.key" class="field-stack">
           <span>{{f.title}}</span>
@@ -84,7 +84,7 @@
             <h3>{{ selected || '点击地图中的区县' }}</h3>
             <template v-if="selected">
               <div class="detail-line"><span>房源数量</span><strong>{{ selectedGroup ? selectedGroup.count : 0 }} 套</strong></div>
-              <div class="detail-line"><span>平均挂牌总价</span><strong>{{ selectedGroup && selectedGroup.count ? selectedGroup.avgWeight.toFixed(1)+' 万元' : '—' }}</strong></div>
+              <div class="detail-line"><span>平均总价</span><strong>{{ selectedGroup && selectedGroup.count ? selectedGroup.avgWeight.toFixed(1)+' 万元' : '—' }}</strong></div>
               <div class="detail-line"><span>平均建筑面积</span><strong>{{ selectedGroup && selectedGroup.count ? selectedGroup.avgHeight.toFixed(1)+' ㎡' : '—' }}</strong></div>
               <router-link class="detail-link" :to="housesRoute">查看该区房源明细 →</router-link>
               <button class="ui-btn clear-select" @click="clearSelected">取消选中</button>
@@ -103,7 +103,7 @@
         </aside>
       </div>
     </article>
-    <p class="region-note">统计说明：区域指标根据当前筛选房源计算；平均挂牌总价为房源总价均值。北京区县边界支持点击筛选。</p>
+    <p class="region-note">统计说明：区域指标根据当前筛选房源计算；平均总价为房源总价均值。北京区县边界支持点击筛选。</p>
   </section>
 </template>
 
@@ -111,7 +111,7 @@
 import * as echarts from 'echarts';
 import { getChartRows, houseNumber } from '../api/housing';
 import { BLANK_FILTERS, filterDefinitions, normalizedQuery, matchesHousing, serializeFilters, filtersEqual, cloneFilters, isMultiKey, selectedValues, hasSelection, toggleSelection, filterLabel,
-  optionsForHousing, rowsWithoutDimension, withoutDimension } from '../utils/housingFilters';
+  housingFacetOptions, rowsWithoutDimension } from '../utils/housingFilters';
 import { BEIJING_MAP_NAME, loadBeijingMap, normalizeDistrict, readMapView, resetMapView } from '../utils/beijingMap';
 
 const MAP_NAME = BEIJING_MAP_NAME;
@@ -129,7 +129,7 @@ export default {
     };
   },
   computed: {
-    metricLabel(){return this.metric==='count'?'房源数量':'平均挂牌总价';},
+    metricLabel(){return this.metric==='count'?'房源数量':'平均总价';},
     filteredRows(){return this.rows.filter(row=>matchesHousing(row,this.filters));},
     activeFilterCount(){return Object.keys(BLANK_FILTERS).filter(key=>hasSelection(this.filters,key)).length;},
     averagePrice(){
@@ -221,15 +221,7 @@ export default {
     isMultiKey,selectedValues,filterLabel,
     setDraftChoice(key,value){this.draftFilters=toggleSelection(this.draftFilters,key,value);},
     choices(key){
-      const without=withoutDimension(this.draftFilters,key);
-      const source=rowsWithoutDimension(this.rows,this.draftFilters,key);
-      const options=optionsForHousing(key,source.length?source:this.rows,this.draftFilters);
-      return [...new Set(options.concat(selectedValues(this.draftFilters,key)))]
-        .map(value=>{
-          const next={...without,[key]:isMultiKey(key)?[value]:value};
-          const count=this.rows.filter(row=>matchesHousing(row,next)).length;
-          return {value,count,disabled:count===0&&!selectedValues(this.draftFilters,key).includes(value)};
-        });
+      return housingFacetOptions(key,this.rows,this.draftFilters);
     },
     onDraftChange(key){if(key==='time')this.draftFilters.date='';},
     applyFilters(){
@@ -258,10 +250,7 @@ export default {
       const sequence=++this.sequence;
       this.loading=true;this.error='';
       try{
-        const result=await getChartRows((rows,total)=>{
-          if(sequence!==this.sequence)return;
-          this.rows=rows;this.sourceTotal=total;
-        },5000);
+        const result=await getChartRows();
         if(sequence!==this.sequence)return;
         this.rows=result.rows;
         this.sourceTotal=result.total;
@@ -315,7 +304,7 @@ export default {
           textStyle:{color:text,fontSize:12},
           formatter:p => {
             const g=lookup.get(normalize(p.name));
-            return `<b>${p.name}</b><br/>房源数量：${g?g.count:0} 套<br/>平均挂牌总价：${g&&g.count?g.avgWeight.toFixed(1)+' 万元':'暂无数据'}<br/>平均建筑面积：${g&&g.count?g.avgHeight.toFixed(1)+' ㎡':'暂无数据'}`;
+            return `<b>${p.name}</b><br/>房源数量：${g?g.count:0} 套<br/>平均总价：${g&&g.count?g.avgWeight.toFixed(1)+' 万元':'暂无数据'}<br/>平均建筑面积：${g&&g.count?g.avgHeight.toFixed(1)+' ㎡':'暂无数据'}`;
           }
         },
         visualMap: {
