@@ -48,3 +48,5 @@ logs/
 *.log
 uploads/
 exports/
+/instance/
+/backend/instance/

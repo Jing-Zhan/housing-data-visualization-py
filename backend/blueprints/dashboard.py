@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
+from pathlib import Path
+from sqlite3 import Error as HistoryDatabaseError
 
 from flask import Blueprint, current_app, jsonify, request, Response
 
 from backend.adapters.csv_adapter import CsvAdapter
 from backend.config import PROJECT_DIR
+from backend.repo.market_history import load_market_history
 from backend.repo.case_repo import CaseRepository
 from backend.services.market_activity import online_activity
 from backend.runtime import csv_source, get_profile, get_rows, get_snapshot
@@ -114,7 +116,10 @@ def snapshot():
 
 @bp.get("/historical-trend")
 def historical_trend():
-    path = PROJECT_DIR / "data" / "kaggle_beijing_monthly.json"
-    if not path.is_file():
-        return jsonify({"code": 503, "message": "历史月度统计尚不可用", "data": None}), 503
-    return jsonify({"code": 200, "message": "success", "data": json.loads(path.read_text(encoding="utf-8"))})
+    database = Path(current_app.config.get("MARKET_HISTORY_DB") or Path(current_app.instance_path) / "market_history.sqlite3")
+    try:
+        data = load_market_history(PROJECT_DIR / "data", database)
+    except (OSError, HistoryDatabaseError):
+        current_app.logger.exception("历史成交库读取失败")
+        return jsonify({"code": 503, "message": "历史数据暂不可用", "data": None}), 503
+    return jsonify({"code": 200, "message": "success", "data": data})

@@ -93,7 +93,7 @@
     <div v-else-if="!error" class="analysis-stage">
       <div class="analysis-behind" :class="{'is-covered':previewOpen}" :aria-hidden="previewOpen ? 'true' : 'false'">
         <HousingInsightBoard :historical="historical" :online="source && source.recordKind === 'online_listings'" :rows="rows" :filters="filters" :complete="complete" :price-bin-definitions="priceBinDefinitions" :brush-ranges="brushRanges"
-          @toggle-filter="toggleFilter" @select-departments="selectDepartments" @show-monthly-trend="showMonthlyTrend" @clear-analysis-filters="clearAnalysisFilters" />
+          @toggle-filter="toggleFilter" @select-departments="selectDepartments" @clear-analysis-filters="clearAnalysisFilters" />
       </div>
       <transition name="preview-slide" @after-enter="refreshChartSizes" @after-leave="refreshChartSizes">
         <article v-if="previewOpen" id="home-preview-panel" class="preview-overlay bi-panel" role="region" aria-label="匹配房源预览">
@@ -281,9 +281,6 @@ export default {
     togglePreview() {
       this.previewOpen = !this.previewOpen;
       this.$nextTick(this.refreshChartSizes);
-    },
-    showMonthlyTrend() {
-      this.$el.querySelector('#market-monthly-trend')?.scrollIntoView({block:'start'});
     },
     refreshChartSizes() {
       window.dispatchEvent(new Event('resize'));

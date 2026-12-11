@@ -4,7 +4,7 @@
       <h2>市场追踪</h2>
       <div class="market-switch" role="group" aria-label="市场追踪数据">
         <button type="button" class="bi-button" :aria-pressed="view==='online'" @click="view='online'">月度趋势</button>
-        <button type="button" class="bi-button" :aria-pressed="view==='history'" @click="view='history'">历史成交走势</button>
+        <button type="button" class="bi-button" :aria-pressed="view==='history'" @click="view='history'">成交价格走势</button>
       </div>
     </header>
 
@@ -15,15 +15,16 @@
         <span v-if="newSinceOpen" class="new-count" role="status">本次打开后新增 <strong>{{newSinceOpen}} 套</strong></span>
         <span v-if="activity.startedAt">追踪起点 <strong>{{activity.startedAt.slice(0,10)}}</strong></span>
       </div>
-      <p class="market-note">历史成交用灰紫柱（左轴），平台首次采集用亮橙柱（右轴）。空白月份代表缺少记录，两类套数各自统计。</p>
+      <p class="market-note">灰紫为历史成交样本，蓝色为全市住宅网签（左轴），橙色为平台首次采集（右轴）。默认看今年，拖动下方滑块查看往年。</p>
       <p v-if="historyError" class="market-note" role="status">{{historyError}} <button type="button" class="bi-button" @click="loadHistory">重试</button></p>
     </template>
     <template v-else>
       <label v-if="history" class="market-select">成交区域
         <select v-model="district"><option v-for="option in districts" :key="option" :value="option">{{option}}</option></select>
       </label>
-      <p class="market-note">北京链家历史成交样本 · 按成交月统计 · 单价按成交总价除以面积计算
-        <a v-if="history" :href="history.sourcePage" target="_blank" rel="noopener noreferrer">数据来源</a>
+      <p class="market-note">成交单价中位数 · 两段公开样本分别绘制；仅有网签量的月份留空
+        <a v-if="history" :href="history.sourcePage" target="_blank" rel="noopener noreferrer">早期样本</a>
+        <a v-if="history" :href="history.recentSource" target="_blank" rel="noopener noreferrer">近年样本</a>
       </p>
     </template>
 
@@ -34,9 +35,9 @@
       <summary>查看月度数据</summary>
       <div class="history-table">
         <table>
-          <thead><tr><th scope="col">月份</th><th scope="col">历史成交（套）</th><th scope="col">{{view==='history'?'单价中位数（元/㎡）':'平台首次采集（套）'}}</th></tr></thead>
+          <thead><tr><th scope="col">月份</th><th v-if="view==='online'" scope="col">历史样本 / 全市网签（套）</th><th v-else scope="col">成交样本（来源）</th><th scope="col">{{view==='history'?'单价中位数（元/㎡）':'平台首次采集（套）'}}</th></tr></thead>
           <tbody><tr v-for="item in series" :key="item.period">
-            <th scope="row">{{item.period}}</th><td>{{money(item.count)}}</td><td>{{money(view==='history'?item.unitPrice:item.observed)}}</td>
+            <th scope="row">{{item.period}}</th><td>{{view==='online'?money(item.count)+' / '+money(item.registered):(item.recentPrice!=null?'近年公开样本':item.unitPrice!=null?'早期链家样本':'—')}}</td><td>{{money(view==='history'?(item.recentPrice ?? item.unitPrice):item.observed)}}</td>
           </tr></tbody>
         </table>
       </div>
@@ -74,12 +75,19 @@ export default {
       return this.history ? ['全市样本',...Object.keys(this.history.series).filter(name=>name!=='全市样本')] : [];
     },
     series(){
-      if(this.view==='online') return alignMonthlyMarketTrend(this.history?.series['全市样本'] || [],this.activity?.monthly || []);
+      const legacy=this.history?.series || {};
+      const recent=this.history?.recent || [];
+      const registrations=this.history?.registrations || [];
+      if(this.view==='online' && !this.history) return [];
+      if(this.view==='online') return alignMonthlyMarketTrend(
+        [...(legacy['全市样本'] || []),...recent],this.activity?.monthly || [],registrations);
       if(!this.history) return [];
-      const selected=this.history.series[this.district] || [];
-      if(this.district==='全市样本') return selected;
-      const byMonth=new Map(selected.map(item=>[item.period,item]));
-      return this.history.series['全市样本'].map(({period})=>byMonth.get(period) || {period,count:null,unitPrice:null});
+      const byMonth=new Map((legacy[this.district] || []).map(item=>[item.period,item.unitPrice]));
+      const recentByMonth=new Map(recent.map(item=>[item.period,item.unitPrice]));
+      return alignMonthlyMarketTrend(legacy['全市样本'],[],registrations).map(({period})=>({
+        period, unitPrice:byMonth.get(period) ?? null,
+        recentPrice:this.district==='全市样本'?recentByMonth.get(period) ?? null:null
+      }));
     }
   },
   watch:{
@@ -118,6 +126,7 @@ export default {
       this._chart?.dispose();
       this._chart=null;
       this._surface=null;
+      this._zoomReady=false;
     },
     renderChart(){
       if(this._isDestroyed) return;
@@ -149,7 +158,10 @@ export default {
       const dark=document.documentElement.getAttribute('data-theme')==='dark';
       const ink=dark?'#d4cde8':'#514b67';
       const axisLabel={color:ink};
-      const volume='历史成交（套）';
+      const volume='历史成交样本（套）';
+      const year = new Date().getFullYear();
+      const range = !this._zoomReady && !historical ? {startValue:year+'-01',endValue:year+'-12'} : {};
+      this._zoomReady=true;
       const firstCapture='平台首次采集（套）';
       const periods=this.series.map(item=>item.period);
       const zoom=periods.length>16;
@@ -160,13 +172,16 @@ export default {
         grid:{top:48,bottom:zoom?54:20,left:14,right:14,containLabel:true},
         tooltip:{trigger:'axis',renderMode:'richText'},
         xAxis:{type:'category',data:periods,axisLabel:{...axisLabel,hideOverlap:true}},
-        yAxis:[{type:'value',name:historical?'套':'成交（套）',minInterval:1,axisLabel,nameTextStyle:{color:ink}},
-          {type:'value',name:historical?'元/㎡':'采集（套）',minInterval:1,axisLabel,nameTextStyle:{color:ink},splitLine:{show:false}}],
-        dataZoom:zoom?[{type:'slider',bottom:5,height:20,textStyle:{color:ink}},{type:'inside',zoomOnMouseWheel:false}]:[],
-        series:[
-          {type:'bar',name:volume,data:this.series.map(item=>item.count),barMaxWidth:36,itemStyle:{color:historical?'#9180db':'#8d87a5'}},
-          historical ? {type:'line',yAxisIndex:1,name:'成交单价中位数',data:this.series.map(item=>item.unitPrice),showSymbol:false,itemStyle:{color:dark?'#f4b794':'#a94932'}}
-            : {type:'bar',yAxisIndex:1,name:firstCapture,data:this.series.map(item=>item.observed),barMinWidth:5,barMaxWidth:30,itemStyle:{color:'#ffad52'}}
+        yAxis:[{type:'value',name:historical?'元/㎡':'成交（套）',minInterval:1,axisLabel,nameTextStyle:{color:ink}},
+          ...(historical?[]:[{type:'value',name:'采集（套）',minInterval:1,axisLabel,nameTextStyle:{color:ink},splitLine:{show:false}}])],
+        dataZoom:zoom?[{type:'slider',bottom:5,height:20,textStyle:{color:ink},...range},{type:'inside',zoomOnMouseWheel:false,...range}]:[],
+        series:historical?[
+          {type:'line',name:'早期链家样本单价中位数',data:this.series.map(item=>item.unitPrice),showSymbol:false,itemStyle:{color:'#9180db'}},
+          {type:'line',name:'近年公开样本单价中位数',data:this.series.map(item=>item.recentPrice),showSymbol:false,itemStyle:{color:'#58b7cc'}}
+        ]:[
+          {type:'bar',name:volume,data:this.series.map(item=>item.count),barMaxWidth:32,itemStyle:{color:'#8d87a5'}},
+          {type:'bar',name:'全市住宅网签（套）',data:this.series.map(item=>item.registered),barMaxWidth:32,itemStyle:{color:'#58b7cc'}},
+          {type:'bar',yAxisIndex:1,name:firstCapture,data:this.series.map(item=>item.observed),barMaxWidth:30,itemStyle:{color:'#ffad52'}}
         ]
       },{replaceMerge:'dataZoom'});
     }

@@ -20,8 +20,10 @@ def test_activity_separates_observation_months_and_prioritizes_latest():
     assert result["unitPrice"] == 35000
 
 
-def test_historical_trend_serves_full_months_without_replacing_active_source():
-    client = create_app(TestConfig).test_client()
+def test_historical_trend_serves_full_months_without_replacing_active_source(tmp_path):
+    app = create_app(TestConfig)
+    app.config['MARKET_HISTORY_DB'] = tmp_path / 'history.sqlite3'
+    client = app.test_client()
     response = client.get("/api/dashboard/historical-trend")
     assert response.status_code == 200
     history = response.json["data"]
@@ -30,4 +32,7 @@ def test_historical_trend_serves_full_months_without_replacing_active_source():
         f"{year}-{month:02d}" for year in range(2011, 2018) for month in range(1, 13)
     ]
     assert sum(row["count"] for row in city) == 318122
+    assert len(history["recent"]) == 89
+    assert history["registrations"][-1]["period"] == "2026-11"
+    assert (tmp_path / "history.sqlite3").is_file()
     assert client.get("/api/dashboard/snapshot").json["data"]["source"]["kind"] == "mock"

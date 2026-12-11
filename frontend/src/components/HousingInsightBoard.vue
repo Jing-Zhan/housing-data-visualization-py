@@ -82,9 +82,9 @@
 
       <div class="bottom-split-group">
         <article v-if="online" class="insight-card small-insight month-insight">
-          <div class="insight-head compact-head"><strong>记录月份统计</strong></div>
-          <p class="empty-mini">历史成交与平台首次采集已在月度趋势中分色展示。</p>
-          <button type="button" class="mini-link" @click="$emit('show-monthly-trend')">查看月度趋势 ↑</button>
+          <div class="insight-head compact-head"><strong>当前筛选样本覆盖</strong></div>
+          <p class="empty-mini">匹配房源 {{selectedSampleCount}} 套</p>
+          <p class="empty-mini">有房龄 {{selectedAgeCount}} 套 · 有装修 {{selectedRenovationCount}} 套</p>
         </article>
         <article v-else class="insight-card small-insight month-insight">
           <div class="insight-head compact-head">
@@ -207,6 +207,8 @@ export default {
   computed: {
     mapRows() { return this.rowsFor('department'); },
     selectedSampleCount(){ return this.rowsFor().length; },
+    selectedAgeCount(){ return this.rowsFor().filter(row=>houseNumber(row.age)!==null).length; },
+    selectedRenovationCount(){ return this.rowsFor().filter(row=>String(row.gender || '').trim()).length; },
     globalNames(){
       const names=key=>[...new Set(this.rows.map(r=>String(r[key]||'').trim()).filter(Boolean))];
       return {department:names('department').map(norm).filter(Boolean),type:names('type'),gender:[...new Set(this.rows.map(row=>renovationLabel(row.gender)))],
