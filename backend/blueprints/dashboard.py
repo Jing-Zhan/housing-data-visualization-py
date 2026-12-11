@@ -10,7 +10,6 @@ from flask import Blueprint, current_app, jsonify, request, Response
 from backend.adapters.csv_adapter import CsvAdapter
 from backend.config import PROJECT_DIR
 from backend.repo.case_repo import CaseRepository
-from backend.repo.source_repo import SourceRepository
 from backend.services.market_activity import online_activity
 from backend.runtime import csv_source, get_profile, get_rows, get_snapshot
 from backend.services import chart_service, kpi_service
@@ -119,21 +118,3 @@ def historical_trend():
     if not path.is_file():
         return jsonify({"code": 503, "message": "历史月度统计尚不可用", "data": None}), 503
     return jsonify({"code": 200, "message": "success", "data": json.loads(path.read_text(encoding="utf-8"))})
-
-
-@bp.get("/collection-status")
-def collection_status():
-    try:
-        source = SourceRepository(current_app.config["DB_CONFIG"]).get_source("crawler") or {}
-    except Exception:
-        return jsonify({"code": 503, "message": "采集状态暂不可用", "data": None}), 503
-    success = source.get("last_success_at")
-    attempt = source.get("last_run_at")
-    return jsonify({"code": 200, "message": "success", "data": {
-        "lastSuccess": success.isoformat() if success else None,
-        "lastRun": attempt.isoformat() if attempt else None,
-        "lastMessage": source.get("last_message"),
-        "status": source.get("status"),
-        "scheduled": current_app.config.get("SCHEDULER_ENABLED", False),
-        "intervalSeconds": current_app.config.get("SCHEDULER_INTERVAL"),
-    }})

@@ -1,15 +1,7 @@
 <template>
   <section class="dashboard">
     <div class="source-line">
-      <div class="source-copy">
       <span>{{ source ? sourceCaption : '数据来源' }}<span v-if="refreshError" role="status"> · {{refreshError}}</span></span>
-      <small v-if="online" class="source-status">
-        <span>上次检查 {{timeLabel(lastCheckedAt)}}</span>
-        <span>最近成功采集 {{timeLabel(collectionStatus?.lastSuccess)}}</span>
-        <span>快照生成 {{timeLabel(source.loadedAt)}}</span>
-        <span v-if="collectionStatus?.lastMessage">{{collectionStatus.lastMessage}}</span>
-      </small>
-      </div>
       <div class="source-actions">
         <select aria-label="数据范围" v-model="dataset" @change="changeDataset" :disabled="loading">
           <option value="online">在线挂牌样本</option>
@@ -114,13 +106,13 @@
             </div>
           </div>
           <div class="table-scroll">
-            <table><thead><tr><th>区域</th><th>小区</th><th>户型</th><th>装修</th><th>面积</th><th>{{historical?'成交总价':'房源总价'}}</th><th>{{historical?'成交日期':online?'首次采集':'记录日期'}}</th><th>详情</th></tr></thead>
+            <table><thead><tr><th>区域</th><th>小区</th><th>户型</th><th>装修</th><th>面积</th><th>{{historical?'成交总价':'房源总价'}}</th><th>{{historical?'成交日期':'记录日期'}}</th><th>详情</th></tr></thead>
               <tbody v-if="filtered.length">
                 <tr v-for="(r,i) in filtered.slice(0,30)" :key="r.id || i">
                   <td>{{ r.department || '—' }}</td><td>{{ r.docHospital || '—' }}</td>
                   <td>{{ r.type || '—' }}</td><td>{{ r.gender || '—' }}</td>
                   <td>{{ number(r.height,'㎡') }}</td><td class="price">{{ number(r.weight,'万') }}</td>
-                  <td>{{ r.firstSeen?.slice(0,10) || r.time || '—' }}</td>
+                  <td>{{ r.time || '—' }}</td>
                   <td><router-link :to="detailRoute(r,i)" class="detail-link" @click.native="rememberHouse(r,i)">查看详情</router-link></td>
                 </tr>
               </tbody>
@@ -137,8 +129,8 @@
 <script>
 import MarketPulse from '../components/MarketPulse.vue';
 import HousingInsightBoard from '../components/HousingInsightBoard.vue';
-import { getChartRows, getCollectionStatus, houseNumber } from '../api/housing';
-import { BLANK_FILTERS, filterDefinitions, cloneFilters, serializeFilters, filtersEqual, isMultiKey, selectedValues, hasSelection, toggleSelection, filterLabel, housingFacetOptions, reconcileOnlineDepartments, listingYear, recordMonth, normalizedQuery, matchesHousing, rowsWithoutDimension, buildPriceBinsFD, numericExtent, priceRangeDrift, distributionSelectionRange } from '../utils/housingFilters';
+import { getChartRows, houseNumber } from '../api/housing';
+import { BLANK_FILTERS, filterDefinitions, cloneFilters, serializeFilters, filtersEqual, isMultiKey, selectedValues, hasSelection, toggleSelection, filterLabel, housingFacetOptions, reconcileOnlineDepartments, listingYear, normalizedQuery, matchesHousing, rowsWithoutDimension, buildPriceBinsFD, numericExtent, priceRangeDrift, distributionSelectionRange } from '../utils/housingFilters';
 
 export default {
   name: 'HousingDashboard',
@@ -156,8 +148,6 @@ export default {
       previewOpen: false,
       source: null,
       activity: null,
-      lastCheckedAt: null,
-      collectionStatus: null,
       dataset: 'online',
       filters: cloneFilters(BLANK_FILTERS),
       brushRanges: {areaBucket:null,ageBucket:null,priceBucket:null},
@@ -168,29 +158,18 @@ export default {
   },
   computed: {
     historical() { return !!this.source && this.source.recordKind === 'historical_transaction'; },
-    online() {return this.source?.recordKind==='online_listings';},
     sourceCaption() {
       if (this.historical) return `北京 · ${this.source.year} 年成交样本 · ${this.source.label}（离线）`;
       if (this.source.recordKind === 'listing_snapshot') return `${this.source.label} · 采集于 ${this.source.collectedAt.slice(0,10)}（离线）`;
       if (this.source.kind === 'mock') return '模拟数据 · 课程演示';
       if (this.source.kind === 'db') {
         const checked = new Date(this.source.loadedAt).toLocaleTimeString('zh-CN');
-        if (this.online) {
-          const start=this.activity?.startedAt?.slice(0,10);
-          const cadence=this.collectionStatus?.intervalSeconds;
-          const schedule=this.collectionStatus?.scheduled && cadence ? ` · 每 ${cadence/60} 分钟采集` : '';
-          return `链家北京公开挂牌第一页 · 已发现 ${this.total} 套${start ? ' · 追踪始于 '+start : ''}${schedule} · 每 30 秒检查`;
-        }
-        return `本地数据库 · 每 30 秒检查 · 快照生成于 ${checked}`;
+        const origin = this.source.recordKind === 'online_listings' ? '链家北京公开挂牌第一页 · 累计采集 '+this.total+' 套' : '本地数据库';
+        return `${origin} · 每 30 秒检查更新 · 当前快照读取于 ${checked}`;
       }
       return this.source.label;
     },
     visibleFilterDefs() {
-      if (this.online) {
-        const months=new Set(this.rows.map(row=>row.firstSeen && recordMonth(row)).filter(Boolean));
-        return this.filterDefs.filter(f=>!['year','date'].includes(f.key) && (f.key!=='time'||months.size>1))
-          .map(f=>f.key==='time'?{...f,title:'首次采集月份',placeholder:'全部采集月份'}:f);
-      }
       return this.filterDefs.filter(f=>f.key!=='year'||this.rows.some(listingYear)||hasSelection(this.draftFilters,'year'));
     },
     selectOptions() {
@@ -306,18 +285,11 @@ export default {
     refreshChartSizes() {
       window.dispatchEvent(new Event('resize'));
     },
-    timeLabel(value) {
-      return value ? new Date(value).toLocaleString('zh-CN',{hour12:false}) : '—';
-    },
     reconcileSourceFilters(filters) {
       if (this.source?.recordKind !== 'online_listings') return filters;
       const result = reconcileOnlineDepartments(filters,this.rows);
       if (result.removed.length) this.removedDepartments = result.removed;
-      const next=result.filters;
-      const valid=new Set(this.rows.filter(row=>row.firstSeen).map(recordMonth));
-      const months=selectedValues(next,'time').filter(value=>valid.has(value));
-      if (!next.date && !hasSelection(next,'year') && months.length===selectedValues(next,'time').length) return next;
-      return {...next,time:months,date:'',year:[]};
+      return result.filters;
     },
     resetFilters() {
       this.syncBrushRanges(BLANK_FILTERS);
@@ -379,7 +351,6 @@ export default {
       const id = this.requestId = (this.requestId || 0) + 1;
       try {
         const res = await getChartRows(this.source?.revision,this.dataset==='historical'?this.dataset:undefined);
-        if (id === this.requestId) this.lastCheckedAt = new Date();
         if (id === this.requestId && res && res.source.revision !== this.source?.revision) {
           this.rows = res.rows;
           this.total = res.total;
@@ -396,13 +367,6 @@ export default {
             }
           }
         }
-        if (id === this.requestId && this.online) {
-          getCollectionStatus().then(status=>{
-            if(id===this.requestId) this.collectionStatus=status;
-          }).catch(()=>{
-            if(id===this.requestId) this.collectionStatus=null;
-          });
-        }
       } catch (e) {
         if (id === this.requestId) {
           if (this.rows.length) this.refreshError = '更新检查失败，继续显示上一份快照';
@@ -417,7 +381,6 @@ export default {
 </script>
 
 <style scoped>
-.source-status {display:flex;gap:5px 14px;flex-wrap:wrap;margin-top:4px;color:var(--shell-muted);}
 .source-actions {display:flex;align-items:center;gap:8px;}
 .source-actions select {background:var(--shell-inset);color:var(--shell-text);border:1px solid var(--shell-line);border-radius:8px;padding:8px;}
 .filter-notice {display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 12px;padding:10px 14px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-text);background:var(--shell-inset);}

@@ -66,9 +66,3 @@ export async function getHistoricalTrend() {
   try { return unwrap(await client.get('/dashboard/historical-trend')); }
   catch (error) { throw friendly(error); }
 }
-
-
-export async function getCollectionStatus() {
-  try { return unwrap(await client.get('/dashboard/collection-status')); }
-  catch (error) { throw friendly(error); }
-}
