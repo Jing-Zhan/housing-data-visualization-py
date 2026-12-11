@@ -15,10 +15,10 @@
         <span v-if="newSinceOpen" class="new-count" role="status">本次打开后新增 <strong>{{newSinceOpen}} 套</strong></span>
         <span v-if="activity.startedAt">追踪起点 <strong>{{activity.startedAt.slice(0,10)}}</strong></span>
       </div>
-      <label class="market-select">统计粒度
+      <label v-if="activity && activity.monthly.length>1" class="market-select">统计粒度
         <select v-model="period"><option value="daily">按日</option><option value="monthly">按月</option></select>
       </label>
-      <p class="market-note">首次发现时间来自本站采集记录。首批包含当时已挂牌的房源。</p>
+      <p class="market-note">本站从追踪起点开始记录首次发现，首批包含当时已挂牌的房源。</p>
     </template>
     <template v-else>
       <label v-if="history" class="market-select">成交区域
@@ -29,7 +29,10 @@
       </p>
     </template>
 
-    <div v-if="series.length" :key="view" ref="chart" class="market-chart" role="img"
+    <div v-if="view==='online' && series.length===1" class="single-period">
+      <strong>{{series[0].period}}</strong><span>首次发现 {{series[0].count}} 套。当前只有一个观察时段，持续采集后会显示趋势。</span>
+    </div>
+    <div v-if="view==='history' ? series.length : series.length>1" :key="view" ref="chart" class="market-chart" role="img"
       :aria-label="view==='history'?'历史月度成交套数与单价中位数':'首次发现挂牌套数'"></div>
     <p v-if="chartError" class="market-note" role="status">{{chartError}}</p>
     <details v-if="view==='history' && series.length" :open="!!chartError" class="history-values">
@@ -185,6 +188,8 @@ export default {
 .history-values {margin-top:8px;font-size:13px;}
 .history-table {max-height:210px;overflow:auto;margin-top:8px;}
 .history-table th,.history-table td {padding:5px 12px;text-align:left;}
+.single-period {display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 14px;padding:16px 0;color:var(--shell-muted);font-size:13px;}
+.single-period strong {color:var(--shell-text);}
 .recent-list h3 {margin:6px 0;font-size:14px;}
 .recent-list {min-width:0;}
 .new-count {display:inline-block;color:var(--shell-text);font-weight:600;}
@@ -194,7 +199,7 @@ export default {
 .market-list time {font-size:12px;color:var(--shell-muted);}
 @media(min-width:1000px){
   .market-online {display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:0 22px;}
-  .market-online > :not(.market-chart):not(.recent-list) {grid-column:1/-1;}
+  .market-online > :not(.market-chart):not(.recent-list):not(.single-period) {grid-column:1/-1;}
 }
 @media(max-width:620px){.market-list li{grid-template-columns:minmax(0,1fr) auto;}.market-list time{grid-column:1/-1;}}
 </style>

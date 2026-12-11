@@ -87,6 +87,9 @@ def get_rows(app: Flask, limit: Optional[int] = None, refresh: bool = False) -> 
                     source = {"kind": "db", "label": "本地数据库"}
                     if online:
                         source["recordKind"] = "online_listings"
+                        timestamps = repo.listing_first_seen()
+                        rows = [{**row, "firstSeen": timestamps[row["detailUrl"]].isoformat()}
+                                if row.get("detailUrl") in timestamps else row for row in rows]
                     cache_snapshot(app, rows, source)
                     return rows if limit is None else rows[:limit]
         except Exception:

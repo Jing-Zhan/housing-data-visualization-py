@@ -81,7 +81,13 @@
       </article>
 
       <div class="bottom-split-group">
-        <article class="insight-card small-insight month-insight">
+        <article v-if="online" class="insight-card small-insight month-insight">
+          <div class="insight-head compact-head"><strong>样本字段覆盖</strong></div>
+          <p class="empty-mini">房龄已披露 {{knownAgeCount}} / {{selectedSampleCount}} 套</p>
+          <p class="empty-mini">装修已披露 {{knownRenovationCount}} / {{selectedSampleCount}} 套</p>
+          <p class="map-coverage">按首次采集年月的数量见上方市场追踪。</p>
+        </article>
+        <article v-else class="insight-card small-insight month-insight">
           <div class="insight-head compact-head">
             <strong>{{historical?'成交月份统计':'记录月份统计'}}</strong>
           <button v-if="hasSelection(filters,'time')" class="mini-link" @click="clearCategory('time')">清除</button>
@@ -163,7 +169,7 @@
 <script>
 import * as echarts from 'echarts';
 import { houseNumber } from '../api/housing';
-import { buildDistributionBins, buildPriceBinsFD, matchesDistributionBin, rowsWithoutDimension, numericExtent, priceRangeDrift, distributionSelectionRange, distributionRangesOverlap, DISTRIBUTION_BUCKET_COUNT, listingYear, listingMonth, listingDay, matchesHousing, selectedValues, hasSelection, isMultiKey } from '../utils/housingFilters';
+import { buildDistributionBins, buildPriceBinsFD, matchesDistributionBin, rowsWithoutDimension, numericExtent, priceRangeDrift, distributionSelectionRange, distributionRangesOverlap, DISTRIBUTION_BUCKET_COUNT, listingYear, listingMonth, listingDay, renovationLabel, UNDISCLOSED, matchesHousing, selectedValues, hasSelection, isMultiKey } from '../utils/housingFilters';
 import { BEIJING_MAP_NAME, loadBeijingMap, listingDistrict, normalizeDistrict, readMapView, resetMapView } from '../utils/beijingMap';
 
 const MAP_NAME = BEIJING_MAP_NAME;
@@ -204,7 +210,7 @@ export default {
     selectedSampleCount(){ return this.rowsFor().length; },
     globalNames(){
       const names=key=>[...new Set(this.rows.map(r=>String(r[key]||'').trim()).filter(Boolean))];
-      return {department:names('department').map(norm).filter(Boolean),type:names('type'),gender:names('gender'),
+      return {department:names('department').map(norm).filter(Boolean),type:names('type'),gender:[...new Set(this.rows.map(row=>renovationLabel(row.gender)))],
         time:[...new Set(this.rows.map(r=>this.monthBucket(r.time)).filter(Boolean))],
         keyword:['近地铁','满五唯一','南北通透','精装修','电梯','采光好','学区','低楼层','高楼层','交通便利','近公园','随时看房']
           .filter(k=>this.rows.some(r=>this.rowHasKeyword(r,k)))};
@@ -270,11 +276,13 @@ export default {
     ageBins() { return this.stableDistributionBins('ageBucket','age','年'); },
     areaBins() { return this.stableDistributionBins('areaBucket','height','㎡'); },
     priceBins(){ return this.priceBinDefinitions.length ? this.priceBinDefinitions : buildPriceBinsFD(this.rowsFor('priceBucket').length?this.rowsFor('priceBucket'):this.rows); },
+    knownAgeCount(){return this.rowsFor().filter(row=>houseNumber(row.age)!==null).length;},
+    knownRenovationCount(){return this.rowsFor().filter(row=>renovationLabel(row.gender)!==UNDISCLOSED).length;},
     ageRanks() {
       const rows = this.rowsFor('ageBucket');
       return this.focusValues(this.ageBins.map(bin => ({
         ...bin, value: rows.filter(row => matchesDistributionBin(row.age, bin.name)).length
-      })),'ageBucket');
+      })).filter(bin=>bin.value || this.isSelectedBin('ageBucket',bin)),'ageBucket');
     },
     maxAge() { return Math.max(1, ...this.ageRanks.map(r => r.value)); },
     areaRanks() {
@@ -291,7 +299,7 @@ export default {
       })),'priceBucket');
     },
     maxPrice() { return Math.max(1, ...this.priceRanks.map(r => r.value)); },
-    decoration() { return this.focusValues(this.categoryCounts('gender', row=>row.gender),'gender'); },
+    decoration() { return this.focusValues(this.categoryCounts('gender', row=>renovationLabel(row.gender)),'gender'); },
     decorationTotal() { return Math.max(1, this.decoration.reduce((sum, item) => sum + item.value, 0)); },
     extraData() { return this.getExtraData(this.selectedChart); },
     extraEmptyMessage() {
@@ -525,6 +533,7 @@ export default {
       return [];
     },
     refreshMonthChart() {
+      if(this.online) return;
       if (!this.monthRanks.length) {
         if (this._monthChart) { this._resizeObserver?.unobserve(this._monthChart.getDom()); this._monthChart.dispose(); this._monthChart=null; }
         return;
