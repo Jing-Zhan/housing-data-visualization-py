@@ -314,18 +314,17 @@ class LianjiaCrawlerAdapter(DataSourceAdapter):
         decoration = normalize_decoration(
             next((part for part in parts if normalize_decoration(part) in {"精装", "简装", "毛坯", "豪装", "中装"}), None)
         )
+        # houseInfo 里的朝向带空格（"北 南"），先去掉空格再判断，否则会被当成小区名
         orientation = next(
-            (part for part in parts if re.fullmatch(r"[东南西北]{1,3}", part)),
+            (part for part in parts if re.fullmatch(r"[东南西北]{1,3}", part.replace(" ", ""))),
             None,
         )
         floor = next((part for part in parts if "楼层" in part), None)
-        year_text = f"{item.get('_title', '')} {house_info}"
-        built_year = (
-            self._first_match(r"((?:19|20)\d{2})\s*年建", year_text)
-            or self._first_match(r"建成\s*((?:19|20)\d{2})\s*年", year_text)
+        built_year = self._built_year(house_info) or self._first_match(
+            r"((?:19|20)\d{2})\s*年建", f"{item.get('_title', '')} {house_info}"
         )
         age = normalize_integer(f"{built_year}年" if built_year else None)
-        community = self._community(parts, position_info)
+        community = self._community(position_info)
         department = self._department(position_info, district_label)
         rights = self._rights(full_text)
         title = clean_text(item.get("_title")) or community or layout
@@ -356,29 +355,22 @@ class LianjiaCrawlerAdapter(DataSourceAdapter):
         return match.group(1) if match else None
 
     @staticmethod
-    def _community(parts: List[str], position_info: str) -> Optional[str]:
-        ignored = (
-            "室",
-            "厅",
-            "平米",
-            "㎡",
-            "楼层",
-            "年建",
-            "板楼",
-            "塔楼",
-            "平层",
-            "别墅",
-        )
-        for part in parts:
-            if any(token in part for token in ignored):
-                continue
-            if re.fullmatch(r"[东南西北]{1,3}", part):
-                continue
-            if normalize_decoration(part) in {"精装", "简装", "毛坯", "豪装", "中装"}:
-                continue
-            return clean_text(part)
-        first_position = re.split(r"\s+-\s+|\s+/\s+", position_info)[0]
-        return clean_text(first_position)
+    def _built_year(house_info: str) -> Optional[str]:
+        """houseInfo 用 ``|`` 分段，建造年份是一段独立的 ``2014年``。"""
+        for part in house_info.split("|"):
+            match = re.fullmatch(r"\s*((?:19|20)\d{2})\s*年\s*", part)
+            if match:
+                return match.group(1)
+        return None
+
+    @staticmethod
+    def _community(position_info: str) -> Optional[str]:
+        """positionInfo 的结构是 ``小区 - 商圈``，第一段带 /xiaoqu/ 链接，就是小区名。
+
+        之前从 houseInfo 分段里猜小区，碰上空格朝向（"北 南"）就把朝向写进了 docHospital。
+        """
+        parts = [part.strip() for part in re.split(r"\s+-\s+|\s+/\s+", position_info) if part.strip()]
+        return clean_text(parts[0]) if parts else None
 
     @staticmethod
     def _department(position_info: str, district_label: Optional[str]) -> Optional[str]:

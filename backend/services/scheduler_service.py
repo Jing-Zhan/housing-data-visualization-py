@@ -14,6 +14,17 @@ from apscheduler.schedulers.background import BackgroundScheduler
 _scheduler: Optional[BackgroundScheduler] = None
 
 
+def autostart(app) -> Optional[BackgroundScheduler]:
+    """按配置启动定时采集，重复调用返回已有调度器。
+
+    由 ``app.py`` 的 ``before_request`` 触发，所以 ``flask run``、
+    ``python -m backend.app``、WSGI 服务器都能覆盖；``create_app()`` 本身不碰采集。
+    """
+    if not app.config.get("SCHEDULER_ENABLED") or app.config.get("TESTING"):
+        return None
+    return start_scheduler(app, interval_seconds=app.config.get("SCHEDULER_INTERVAL", 3600))
+
+
 def start_scheduler(app, interval_seconds: int = 30) -> BackgroundScheduler:
     """启动后台调度器，每隔 ``interval_seconds`` 秒执行一次采集落库。"""
     global _scheduler
@@ -48,3 +59,14 @@ def stop_scheduler() -> None:
     if _scheduler is not None:
         _scheduler.shutdown(wait=False)
         _scheduler = None
+
+
+def status(app) -> dict:
+    """当前定时采集状态，给 ``/api/health`` 观测用。"""
+    job = _scheduler.get_job("collect") if _scheduler and _scheduler.running else None
+    return {
+        "enabled": bool(app.config.get("SCHEDULER_ENABLED")),
+        "intervalSeconds": app.config.get("SCHEDULER_INTERVAL"),
+        "running": job is not None,
+        "nextRunAt": job.next_run_time.isoformat() if job and job.next_run_time else None,
+    }

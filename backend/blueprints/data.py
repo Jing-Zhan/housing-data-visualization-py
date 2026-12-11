@@ -5,10 +5,8 @@ from __future__ import annotations
 import csv
 import io
 import tempfile
-from pathlib import Path
-
-import os
 from datetime import datetime
+from pathlib import Path
 
 import pymysql
 from flask import Blueprint, current_app, jsonify, request, send_file
@@ -305,19 +303,6 @@ def disable_source(code):
     if src is None:
         return jsonify({"code": 404, "message": "数据源不存在", "data": None}), 404
     return jsonify({"code": 200, "message": "success", "data": {"code": code, "enabled": False}})
-
-
-@bp.record
-def _setup_scheduler(state):
-    """注册蓝图时按配置启动定时采集（默认关闭，演示时在 .env 打开）。"""
-    app = state.app
-    if not app.config.get("SCHEDULER_ENABLED"):
-        return
-    if app.debug and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
-        return  # debug 热重载的主进程，等子进程再启动，避免双重调度
-    from backend.services.scheduler_service import start_scheduler
-
-    start_scheduler(app, interval_seconds=app.config.get("SCHEDULER_INTERVAL", 30))
 
 
 @bp.get("/aggregate")

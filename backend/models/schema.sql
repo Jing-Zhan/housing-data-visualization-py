@@ -96,3 +96,7 @@ CREATE TABLE `report_templates` (
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 对话历史不在 MySQL：应用账号 housing_app 只有 DML 权限、没有 CREATE，
+-- 且每个开发者都得找管理员建表。历史改存 instance/chat_history.sqlite3，
+-- 与 instance/market_history.sqlite3 同一套约定，见 backend/repo/chat_repo.py。

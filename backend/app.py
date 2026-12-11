@@ -41,8 +41,24 @@ def create_app(config_object=None) -> Flask:
     for blueprint in BLUEPRINTS:
         app.register_blueprint(blueprint)
 
+    @app.before_request
+    def _start_collector():
+        """第一个请求进来时才挂上定时采集。
+
+        放在这里而不是模块顶层或 ``__main__``：``flask run``、``flask --app ... run``、
+        ``python -m backend.app`` 都能覆盖，而 pytest 和任何只是 import 本模块的脚本
+        都不会意外打真实站点。开着热重载时主进程不接收请求，也就不会重复启动。
+        """
+        if app.extensions.get("collector"):
+            return
+        from backend.services.scheduler_service import autostart
+
+        app.extensions["collector"] = autostart(app) or "disabled"
+
     @app.get("/api/health")
     def health():
+        from backend.services.scheduler_service import status as scheduler_status
+
         profile = get_profile(app)
         return jsonify(
             {
@@ -53,6 +69,8 @@ def create_app(config_object=None) -> Flask:
                     "domain": profile.name,
                     "title": profile.title,
                     "dataSource": app.config.get("DATA_SOURCE"),
+                    "readSource": app.config.get("DATA_READ_SOURCE"),
+                    "scheduler": scheduler_status(app),
                 },
             }
         )
@@ -88,8 +106,9 @@ app = create_app()
 
 
 if __name__ == "__main__":
+    # 定时采集由 before_request 启动（首个请求触发），这里只管起服务。
     app.run(
         host=os.getenv("FLASK_RUN_HOST", "127.0.0.1"),
         port=int(os.getenv("FLASK_RUN_PORT", "5000")),
-        debug=True,
+        debug=os.getenv("FLASK_DEBUG", "1").lower() not in ("0", "false", "no"),
     )
