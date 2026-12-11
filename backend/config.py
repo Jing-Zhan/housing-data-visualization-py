@@ -50,9 +50,19 @@ class Config:
         "charset": os.getenv("DB_CHARSET", "utf8mb4"),
     }
 
+    # 大模型对话：三项都填了才启用。密钥只放在 .env，不要写进本文件（本文件进版本库）
     AGENT_BASE_URL = os.getenv("AGENT_BASE_URL", "https://api.openai.com/v1")
     AGENT_API_KEY = os.getenv("AGENT_API_KEY") or os.getenv("OPENAI_API_KEY", "")
     AGENT_MODEL = os.getenv("AGENT_MODEL", "")
+    # 一轮问答的总预算（秒）。推理模型单轮就要十几秒，留够 4 轮左右
+    AGENT_TIMEOUT = int(os.getenv("AGENT_TIMEOUT", "60"))
+    # 是否读取前端保存到 instance/agent_config.json 的配置（测试里关掉，避免用上真实密钥）
+    AGENT_USE_STORED_CONFIG = os.getenv("AGENT_USE_STORED_CONFIG", "true").lower() in ("1", "true", "yes")
+    # 页面保存的配置文件位置；空表示用 instance/agent_config.json（测试里指向临时目录）
+    AGENT_CONFIG_FILE = os.getenv("AGENT_CONFIG_FILE", "")
+
+    # 对话历史库（SQLite）。空表示用 instance/chat_history.sqlite3，只属于本机运行产物
+    CHAT_DB_PATH = os.getenv("CHAT_DB_PATH", "")
 
     JSON_AS_ASCII = False
 
@@ -65,3 +75,10 @@ class TestConfig(Config):
     DATA_READ_SOURCE = "mock"
     DATA_SOURCE = "mock"
     MOCK_ROWS = 50
+    # 测试只认本文件里的配置，不读 instance/ 下页面保存的真实密钥
+    AGENT_USE_STORED_CONFIG = False
+    # 把 .env 里的真实模型配置清掉，免得单测真的去打 DeepSeek
+    AGENT_BASE_URL = "http://127.0.0.1:9/v1"
+    AGENT_MODEL = ""
+    AGENT_API_KEY = ""
+    AGENT_TIMEOUT = 30

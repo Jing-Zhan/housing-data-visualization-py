@@ -3,6 +3,8 @@ from bisect import bisect_right
 from collections import Counter
 from math import isfinite
 
+import numpy as np
+
 from backend.services.data_service import aggregate_rows, filter_rows
 from backend.services.kpi_service import _to_number, average
 
@@ -94,6 +96,37 @@ def draft_report(rows, title, dimension, **filters):
     }
 
 
+def predict_price(rows, area, rooms, halls=1, district=None, age=None):
+    """用与预测页同一套特征和模型（线性回归）估算挂牌总价。"""
+    from backend.ml.estimators import LinearRegressor
+    from backend.ml.features import Encoder, build_rows, to_sample
+
+    samples = build_rows(rows)
+    if len(samples) < 10:
+        raise ValueError(f"可训练样本只有 {len(samples)} 条，不足以训练价格模型")
+    encoder = Encoder(samples)
+    model = LinearRegressor().fit(encoder.matrix(samples), [sample["weight"] for sample in samples])
+    sample = to_sample({
+        "height": area, "type": f"{rooms}室{halls}厅", "gender": None,
+        "illDuration": None, "allergy": None, "age": age, "department": district,
+    })
+    if sample is None:
+        raise ValueError("面积或户型不合法")
+    value = float(model.predict(np.asarray([encoder.vector(sample)]))[0])
+    return {
+        "value": round(value, 1), "unit": "万元", "samples": len(samples),
+        "district": sample["district"],
+        "note": f"线性回归，{encoder.districts and '含区域' or '不含区域'}特征，"
+                f"{len(samples)} 条样本；样本少时误差较大，仅供参考",
+    }
+
+
+def find_similar(rows, text, top_k=3):
+    from backend.ml.service import similar
+
+    return {"items": similar(rows, text, top_k)}
+
+
 REGISTRY = {
     "query_cases": (query_cases, "筛选房源，返回样本明细与匹配总数。价格单位万元，面积单位㎡", {**FILTERS, "limit": {"type": "integer", "minimum": 1, "maximum": 50}}, []),
     "aggregate_stats": (aggregate_stats, "按区域、户型、装修、月份或小区统计数量、均价和面积", {**FILTERS, "dimension": DIMENSION}, ["dimension"]),
@@ -107,6 +140,17 @@ REGISTRY = {
         "chart_type": {"type": "string", "enum": ["bar", "line", "pie"]},
         "metric": {"type": "string", "enum": ["count", "avgWeight", "avgHeight"]},
     }, ["result_id", "chart_type", "metric"]),
+    "predict_price": (predict_price, "用已训练的线性回归估算挂牌总价，单位万元；返回样本量与可信度说明", {
+        "area": {"type": "number", "minimum": 5, "maximum": 1000},
+        "rooms": {"type": "integer", "minimum": 1, "maximum": 9},
+        "halls": {"type": "integer", "minimum": 0, "maximum": 5},
+        "district": {"type": "string", "description": "区域全名，以 list_meta 返回的取值为准"},
+        "age": {"type": "number", "minimum": 0, "maximum": 100},
+    }, ["area", "rooms"]),
+    "find_similar": (find_similar, "按标题字符相似度检索相似房源", {
+        "text": {"type": "string", "minLength": 2, "maxLength": 200},
+        "top_k": {"type": "integer", "minimum": 1, "maximum": 10},
+    }, ["text"]),
 }
 
 
