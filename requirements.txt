@@ -10,5 +10,9 @@ pymysql>=1.1
 apscheduler>=3.10
 pytest>=8.0
 jsonschema>=4.0
+# 模型预测（backend/ml）与智能体工具直接依赖 numpy
+numpy>=1.24
+# 前端保存的模型密钥在服务端用 Fernet 加密落盘
+cryptography>=41
 # 报告导出 Word（PDF 由浏览器打印生成，不额外引入 PDF 库）
 python-docx>=1.1
