@@ -12,7 +12,9 @@ from typing import Any, Dict, List, Optional
 from flask import Flask
 
 from backend.adapters.base import AdapterConfigError, DataSourceAdapter
+from backend.adapters.csv_adapter import CsvAdapter
 from backend.adapters.registry import create_adapter
+from backend.config import PROJECT_DIR
 from backend.domain.profile import DomainProfile
 
 PROFILE_KEY = "domain_profile"
@@ -76,7 +78,10 @@ def get_rows(app: Flask, limit: Optional[int] = None, refresh: bool = False) -> 
         return rows if limit is None else rows[:limit]
 
     if app.config.get("DATA_READ_SOURCE") == "db":
-        online = get_adapter(app).key == "crawler" and app.config.get("SCHEDULER_ENABLED")
+        collecting = get_adapter(app).key == "crawler"
+        # 标签描述的是"库里这批数据从哪来"，与调度器开没开无关；调度器状态只决定空库时是否等待增量。
+        record_kind = "online_listings" if collecting else None
+        online = collecting and app.config.get("SCHEDULER_ENABLED")
         try:
             from backend.repo.case_repo import CaseRepository
 
@@ -85,8 +90,8 @@ def get_rows(app: Flask, limit: Optional[int] = None, refresh: bool = False) -> 
                 rows = repo.list_cases(limit=5000)
                 if rows or online:
                     source = {"kind": "db", "label": "本地数据库"}
-                    if online:
-                        source["recordKind"] = "online_listings"
+                    if record_kind:
+                        source["recordKind"] = record_kind
                     cache_snapshot(app, rows, source)
                     return rows if limit is None else rows[:limit]
         except Exception:
@@ -149,6 +154,25 @@ def csv_source(path: Path) -> dict:
         "city": meta.get("city"),
         "collectedAt": collected_at,
     }
+
+
+def history_snapshot(app: Flask) -> tuple:
+    """北京历史成交样本（Kaggle 离线集），与在线挂牌快照分开缓存。
+
+    行情页和大屏历史趋势、模型预测的训练数据都用这一份，
+    保证同一条数据在各处只有一种口径。文件未换时复用上一次解析结果。
+    """
+    path = PROJECT_DIR / "data" / "kaggle_beijing_2017.csv"
+    stamp = f"kaggle-{path.stat().st_mtime_ns}-{path.with_suffix('.meta.json').stat().st_mtime_ns}"
+    cached = app.extensions.get("housing_history")
+    if cached and cached[1]["revision"] == stamp:
+        return cached
+    source = {**csv_source(path), "kind": "csv", "revision": stamp, "autoRefresh": False}
+    if not source.get("year"):
+        raise AdapterConfigError("历史数据来源校验失败：meta 缺少有效年份或文件已改动")
+    rows = [{**row, "year": source["year"]} for row in CsvAdapter(get_profile(app), path=str(path)).fetch()]
+    app.extensions["housing_history"] = rows, source
+    return rows, source
 
 
 def fetch_from_adapter(app: Flask, limit: Optional[int] = None) -> List[Dict[str, Any]]:

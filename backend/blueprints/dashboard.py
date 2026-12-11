@@ -8,12 +8,12 @@ from sqlite3 import Error as HistoryDatabaseError
 
 from flask import Blueprint, current_app, jsonify, request, Response
 
-from backend.adapters.csv_adapter import CsvAdapter
+from backend.adapters.base import AdapterConfigError
 from backend.config import PROJECT_DIR
 from backend.repo.market_history import load_market_history
 from backend.repo.case_repo import CaseRepository
 from backend.services.market_activity import online_activity
-from backend.runtime import csv_source, get_profile, get_rows, get_snapshot
+from backend.runtime import get_profile, get_rows, get_snapshot, history_snapshot
 from backend.services import chart_service, kpi_service
 
 bp = Blueprint("dashboard", __name__, url_prefix="/api/dashboard")
@@ -66,19 +66,12 @@ def cases():
 def snapshot():
     """Return a bounded batch for dashboard filtering and its actual read source."""
     if request.args.get("dataset") == "historical":
-        profile = get_profile(current_app)
-        if profile.name != "house":
+        if get_profile(current_app).name != "house":
             return jsonify({"code": 404, "message": "此领域没有北京历史样本", "data": None}), 404
-        path = PROJECT_DIR / "data" / "kaggle_beijing_2017.csv"
-        stamp = f"kaggle-{path.stat().st_mtime_ns}-{path.with_suffix('.meta.json').stat().st_mtime_ns}"
-        cached = current_app.extensions.get("housing_history")
-        if not cached or cached[1]["revision"] != stamp:
-            source = {**csv_source(path), "kind": "csv", "revision": stamp, "autoRefresh": False}
-            if not source.get("year"):
-                return jsonify({"code": 503, "message": "历史数据来源校验失败", "data": None}), 503
-            rows = [{**row, "year": source["year"]} for row in CsvAdapter(profile, path=str(path)).fetch()]
-            cached = current_app.extensions["housing_history"] = rows, source
-        rows, source = cached
+        try:
+            rows, source = history_snapshot(current_app)
+        except AdapterConfigError as exc:
+            return jsonify({"code": 503, "message": str(exc), "data": None}), 503
     else:
         rows, source = get_snapshot(current_app)
     revision = source["revision"]

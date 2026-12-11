@@ -34,14 +34,6 @@ export async function getProfile() {
   try { return unwrap(await client.get('/domain/profile')); }
   catch (e) { throw friendly(e); }
 }
-export async function getModelStatus() {
-  try { return unwrap(await client.get('/ai/model')); }
-  catch (e) { throw friendly(e); }
-}
-export async function predictHousing(content) {
-  try { return unwrap(await client.post('/ai/predict', {content})); }
-  catch (e) { throw friendly(e); }
-}
 export function houseNumber(value) {
   if (value === null || value === undefined || String(value).trim() === '') return null;
   const n = Number(String(value).replace(/[,\s㎡万]/g,''));

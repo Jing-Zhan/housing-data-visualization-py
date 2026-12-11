@@ -10,3 +10,5 @@ pymysql>=1.1
 apscheduler>=3.10
 pytest>=8.0
 jsonschema>=4.0
+# 报告导出 Word（PDF 由浏览器打印生成，不额外引入 PDF 库）
+python-docx>=1.1
