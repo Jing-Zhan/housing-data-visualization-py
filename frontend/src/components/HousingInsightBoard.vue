@@ -3,7 +3,7 @@
     <div class="insight-main">
       <article class="insight-card map-insight">
         <div class="insight-head">
-          <strong>北京区域房源分布</strong>
+          <strong>{{online ? '北京挂牌板块分布' : '北京区域房源分布'}}</strong>
           <div class="metric-switch" role="group" aria-label="地图指标">
             <button :class="{active:mapMetric==='count'}" @click="mapMetric='count';refreshMap()">数量</button>
             <button :class="{active:mapMetric==='price'}" @click="mapMetric='price';refreshMap()">均价</button>
@@ -12,8 +12,12 @@
         </div>
         <div class="map-content compact-map">
           <div class="geo-pane">
-            <div v-show="mapReady" ref="map" class="geo-chart" aria-label="北京区县地图，可滚轮缩放并拖动平移"></div>
-            <div v-if="!mapReady" class="geo-fallback">
+            <div v-show="mapReady && (!online || hasMappedRegions)" ref="map" class="geo-chart" aria-label="北京区县地图，可滚轮缩放并拖动平移"></div>
+            <div v-if="online && mapReady && !hasMappedRegions" class="geo-fallback">
+              <strong>公开列表提供的是板块名称</strong>
+              <span>可在右侧查看板块排行。行政区地图按可匹配的区县数据着色。</span>
+            </div>
+            <div v-else-if="!mapReady" class="geo-fallback">
               <strong>{{ mapError ? '地图边界暂不可用' : '正在载入北京行政边界' }}</strong>
               <span>{{ mapError ? '仍可点击右侧区域排行筛选；地图首次加载需要可访问公开 GeoJSON。' : '房源统计来自当前数据，边界仅用于地图绘制。' }}</span>
               <button v-if="mapError" class="retry-link" @click="loadBoundary">重新加载地图</button>
@@ -171,6 +175,7 @@ export default {
   name: 'HousingInsightBoard',
   props: {
     historical: Boolean,
+    online: Boolean,
     rows: { type: Array, default: () => [] },
     filters: { type: Object, default: () => ({}) },
     complete: { type: Boolean, default: false },
@@ -220,6 +225,11 @@ export default {
         const r=m[name]||{name,count:0,sum:0,n:0,avgPrice:0};
         return {...r,avgPrice:r.n?r.sum/r.n:0};
       });
+    },
+    hasMappedRegions() {
+      if (!this.mapGeo) return false;
+      const linked = new Set(this.regionGroups.filter(region=>region.count).map(region=>region.name));
+      return this.mapGeo.features.some(feature=>linked.has(norm(feature.properties.name || feature.properties.fullname)));
     },
     rankedRegions() {
       const regions=this.regionGroups.map(r=>({...r,value:this.mapMetric==='count'?r.count:r.avgPrice}));
@@ -669,7 +679,7 @@ export default {
     },
     resetView() { resetMapView(this._mapChart); },
     refreshMap() {
-      if (!this.mapReady || !this.$refs.map || !this.mapGeo) return;
+      if (!this.mapReady || !this.$refs.map || !this.mapGeo || (this.online && !this.hasMappedRegions)) return;
       if (!this._mapChart) {
         this._mapChart = echarts.init(this.$refs.map, null, { devicePixelRatio: Math.min((window.devicePixelRatio || 1) * 1.5, 3) });
         this.observeChartSurface(this.$refs.map);

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -25,14 +26,17 @@ def start_scheduler(app, interval_seconds: int = 30) -> BackgroundScheduler:
     def _run_safely() -> None:
         try:
             info = collect_once(app)
-            if info["inserted"] and app.config.get("DATA_READ_SOURCE") == "db":
+            if app.config.get("DATA_READ_SOURCE") == "db" and (info["inserted"] or info["updated"]):
                 refresh_rows(app)
             app.logger.info("定时采集完成：%s", info)
         except Exception as exc:  # 采集/入库异常只记日志，不中断调度
             app.logger.error("定时采集失败：%s", exc)
 
     _scheduler = BackgroundScheduler()
-    _scheduler.add_job(_run_safely, "interval", seconds=interval_seconds, id="collect")
+    _scheduler.add_job(
+        _run_safely, "interval", seconds=interval_seconds, id="collect",
+        next_run_time=datetime.now(timezone.utc), max_instances=1, coalesce=True,
+    )
     _scheduler.start()
     app.logger.info("定时采集已启动，间隔 %s 秒", interval_seconds)
     return _scheduler

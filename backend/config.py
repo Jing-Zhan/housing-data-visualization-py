@@ -61,5 +61,7 @@ class TestConfig(Config):
     """单元测试配置：不连数据库，固定使用 mock 数据。"""
 
     TESTING = True
+    SCHEDULER_ENABLED = False
+    DATA_READ_SOURCE = "mock"
     DATA_SOURCE = "mock"
     MOCK_ROWS = 50

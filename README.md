@@ -229,3 +229,22 @@ python websocket_chat.py   # 对话服务，端口 5001
 - `GET /api/agent/tools` 返回当前注册工具。`GET /api/ai/health` 返回配置状态。
 - 北京历史样本可设置 `DATA_SOURCE=csv`、`CSV_PATH=data/kaggle_beijing_2017.csv`。历史样本的日期只保留月日，无法验证“最近三个月”这类依赖年份的问题。
 - 报告工具支持生成草稿。预测、相似检索和文件导出仍依赖对应模块。
+
+
+### 在线挂牌采集与看板更新
+
+在已初始化的 MySQL 库上配置以下环境变量，并填写对应的 `DB_*` 连接配置。
+启动 Flask 后立即采集一次，随后每小时采集北京链家公开列表第一页。
+
+```dotenv
+DATA_SOURCE=crawler
+DATA_READ_SOURCE=db
+SCHEDULER_ENABLED=true
+SCHEDULER_INTERVAL=3600
+CRAWLER_CITY=bj
+CRAWLER_PAGES=1
+CRAWLER_LIMIT=30
+```
+
+右侧「数据管理」可查看采集时间、状态和入库版本。大屏每 30 秒检查快照，有变化才重新加载，保留当前筛选。
+以详情链接去重，新增或公开字段有变化时生成数据库版本。数据是已采集的挂牌样本，公开列表上的板块名可能无法匹配行政区地图。

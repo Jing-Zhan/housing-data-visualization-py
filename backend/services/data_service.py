@@ -86,13 +86,13 @@ def collect_once(
 
     try:
         result = case_repo.insert_with_version(
-            rows, action="refresh", description=f"{code} 采集入库"
+            rows, action="refresh", description=f"{code} 采集入库", update_existing=code == "crawler"
         )
     except Exception as exc:
         source_repo.record_failure(code, f"入库失败：{exc}")
         raise DataCollectionError(f"入库失败：{exc}") from exc
 
-    message = f"采集 {len(rows)} 条，新增 {result.inserted}，重复跳过 {result.skipped}"
+    message = f"采集 {len(rows)} 条，新增 {result.inserted}，更新 {result.updated}，无变化 {result.skipped}"
     if result.invalid:
         message += f"，数据异常跳过 {result.invalid}"
     if result.completeness is not None and result.completeness < 0.9:
@@ -102,6 +102,7 @@ def collect_once(
     return {
         "total": len(rows),
         "inserted": result.inserted,
+        "updated": result.updated,
         "skipped": result.skipped,
         "invalid": result.invalid,
         "source": code,

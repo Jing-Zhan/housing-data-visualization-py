@@ -72,9 +72,12 @@
     <div v-if="loading && !rows.length && !error" class="state-panel bi-panel" role="status">
       <div class="state-mark loading-mark">◌</div><h2>正在读取房源数据</h2>
     </div>
+    <div v-else-if="source && source.recordKind === 'online_listings' && !rows.length" class="state-panel bi-panel" role="status">
+      <h2>等待首批挂牌数据入库</h2>
+    </div>
     <div v-else-if="!error" class="analysis-stage">
       <div class="analysis-behind" :class="{'is-covered':previewOpen}" :aria-hidden="previewOpen ? 'true' : 'false'">
-        <HousingInsightBoard :historical="historical" :rows="rows" :filters="filters" :complete="complete" :price-bin-definitions="priceBinDefinitions" :brush-ranges="brushRanges"
+        <HousingInsightBoard :historical="historical" :online="source && source.recordKind === 'online_listings'" :rows="rows" :filters="filters" :complete="complete" :price-bin-definitions="priceBinDefinitions" :brush-ranges="brushRanges"
           @toggle-filter="toggleFilter" @clear-analysis-filters="clearAnalysisFilters" />
       </div>
       <transition name="preview-slide" @after-enter="refreshChartSizes" @after-leave="refreshChartSizes">
@@ -142,7 +145,8 @@ export default {
       if (this.source.kind === 'mock') return '模拟数据 · 课程演示';
       if (this.source.kind === 'db') {
         const checked = new Date(this.source.loadedAt).toLocaleTimeString('zh-CN');
-        return `本地数据库 · 自动检测更新 · 当前快照读取于 ${checked}`;
+        const origin = this.source.recordKind === 'online_listings' ? '链家北京公开挂牌 · 在线采集' : '本地数据库';
+        return `${origin} · 每 30 秒检查更新 · 当前快照读取于 ${checked}`;
       }
       return this.source.label;
     },

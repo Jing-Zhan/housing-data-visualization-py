@@ -76,17 +76,26 @@ def get_rows(app: Flask, limit: Optional[int] = None, refresh: bool = False) -> 
         return rows if limit is None else rows[:limit]
 
     if app.config.get("DATA_READ_SOURCE") == "db":
+        online = get_adapter(app).key == "crawler" and app.config.get("SCHEDULER_ENABLED")
         try:
             from backend.repo.case_repo import CaseRepository
 
             repo = CaseRepository(app.config["DB_CONFIG"])
             if repo.ping():
                 rows = repo.list_cases(limit=5000)
-                if rows:
-                    cache_snapshot(app, rows, {"kind": "db", "label": "本地数据库"})
+                if rows or online:
+                    source = {"kind": "db", "label": "本地数据库"}
+                    if online:
+                        source["recordKind"] = "online_listings"
+                    cache_snapshot(app, rows, source)
                     return rows if limit is None else rows[:limit]
         except Exception:
-            app.logger.warning("读取数据库失败，回退到适配器数据")
+            app.logger.warning("数据库读取失败")
+        if online:
+            if cached is not None:
+                return cached[0] if limit is None else cached[0][:limit]
+            cache_snapshot(app, [], {"kind": "unavailable", "label": "在线采集数据库暂不可用"})
+            return []
 
     rows = fetch_from_adapter(app)
     adapter = get_adapter(app)

@@ -33,6 +33,7 @@ class InsertResult(NamedTuple):
     skipped: int
     invalid: int = 0
     completeness: Optional[float] = None
+    updated: int = 0
 
 
 class CaseRepository:
@@ -209,6 +210,7 @@ class CaseRepository:
         action: str = "import",
         description: str = "",
         operator: str = "system",
+        update_existing: bool = False,
     ) -> InsertResult:
         """一个事务内完成：数据质量校验 → 批量插入 + 写版本记录 + 整表快照。
 
@@ -231,13 +233,29 @@ class CaseRepository:
             f"VALUES ({', '.join(['%s'] * len(SLOTS))}) "
             "ON DUPLICATE KEY UPDATE id = id"
         )
+        if update_existing:
+            # The source date is the first date observed. Missing listing fields
+            # must not erase facts from a previous successful collection.
+            updates = ", ".join(
+                f"{slot} = COALESCE(VALUES({slot}), {slot})"
+                for slot in SLOTS if slot not in {"time", "detailUrl"}
+            )
+            sql = sql.replace("id = id", updates)
+        updated = 0
         conn = self._connect()
         try:
             with conn.cursor() as cursor:
-                cursor.executemany(sql, payload)
-                inserted = cursor.rowcount
-                if inserted:
-                    version_id = self._insert_version(cursor, action, description, operator, inserted)
+                if update_existing:
+                    inserted = 0
+                    for values in payload:
+                        affected = cursor.execute(sql, values)
+                        inserted += affected == 1
+                        updated += affected == 2
+                else:
+                    cursor.executemany(sql, payload)
+                    inserted = cursor.rowcount
+                if inserted or updated:
+                    version_id = self._insert_version(cursor, action, description, operator, inserted + updated)
                     self._snapshot(cursor, version_id)
             conn.commit()
         except Exception:
@@ -247,7 +265,8 @@ class CaseRepository:
             conn.close()
         return InsertResult(
             inserted=inserted,
-            skipped=len(payload) - inserted,
+            skipped=len(payload) - inserted - updated,
+            updated=updated,
             invalid=invalid,
             completeness=self._completeness(all_rows),
         )
