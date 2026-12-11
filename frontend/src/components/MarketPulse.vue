@@ -1,5 +1,5 @@
 <template>
-  <section id="market-monthly-trend" class="market-pulse bi-panel" :class="{'market-online':view==='online'}" aria-label="市场追踪">
+  <section id="market-monthly-trend" class="market-pulse bi-panel" aria-label="市场追踪">
     <header class="market-heading">
       <h2>市场追踪</h2>
       <div class="market-switch" role="group" aria-label="市场追踪数据">
@@ -35,16 +35,16 @@
       <summary>查看月度数据</summary>
       <div class="history-table">
         <table>
-          <thead><tr><th scope="col">月份</th><th v-if="view==='online'" scope="col">历史样本 / 全市网签（套）</th><th v-else scope="col">成交样本（来源）</th><th scope="col">{{view==='history'?'单价中位数（元/㎡）':'平台首次采集（套）'}}</th></tr></thead>
+          <thead><tr><th scope="col">月份</th><template v-if="view==='online'"><th scope="col">历史样本（套）</th><th scope="col">全市网签（套）</th></template><th v-else scope="col">成交样本（来源）</th><th scope="col">{{view==='history'?'单价中位数（元/㎡）':'平台首次采集（套）'}}</th></tr></thead>
           <tbody><tr v-for="item in series" :key="item.period">
-            <th scope="row">{{item.period}}</th><td>{{view==='online'?money(item.count)+' / '+money(item.registered):(item.recentPrice!=null?'近年公开样本':item.unitPrice!=null?'早期链家样本':'—')}}</td><td>{{money(view==='history'?(item.recentPrice ?? item.unitPrice):item.observed)}}</td>
+            <th scope="row">{{item.period}}</th><td>{{view==='online'?money(item.count):(item.recentPrice!=null?'近年公开样本':item.unitPrice!=null?'早期链家样本':'—')}}</td><td v-if="view==='online'">{{money(item.registered)}}</td><td>{{money(view==='history'?(item.recentPrice ?? item.unitPrice):item.observed)}}</td>
           </tr></tbody>
         </table>
       </div>
     </details>
     <p v-if="!series.length" class="market-note" role="status">{{historyError || '正在加载月度记录…'}}</p>
 
-    <div v-if="view==='online' && activity && activity.recent.length" class="recent-list">
+    <section v-if="view==='online' && activity && activity.recent.length" class="recent-list">
       <h3>最近首次发现</h3>
       <ul class="market-list">
         <li v-for="item in activity.recent" :key="item.url">
@@ -57,7 +57,7 @@
           <time :datetime="item.firstSeen">{{item.firstSeen.replace('T',' ').slice(0,16)}}</time>
         </li>
       </ul>
-    </div>
+    </section>
   </section>
 </template>
 
@@ -212,9 +212,19 @@ export default {
 .market-list li {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:9px 0;border-top:1px solid var(--shell-line);}
 .market-list small {display:block;color:var(--shell-muted);margin-top:4px;}
 .market-list time {font-size:12px;color:var(--shell-muted);}
-@media(min-width:1000px){
-  .market-online {display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:0 22px;}
-  .market-online > :not(.market-chart):not(.recent-list) {grid-column:1/-1;}
-}
-@media(max-width:620px){.market-list li{grid-template-columns:minmax(0,1fr) auto;}.market-list time{grid-column:1/-1;}}
+.market-chart {height:clamp(275px,32vw,420px);}
+.history-values summary {cursor:pointer;width:fit-content;color:var(--shell-text);}
+.history-table,.market-list {border:1px solid var(--shell-line);border-radius:10px;}
+.history-table table {width:100%;min-width:500px;border-collapse:separate;border-spacing:0;}
+.history-table thead th {position:sticky;top:0;background:var(--shell-inset);color:var(--shell-text);}
+.history-table th,.history-table td {padding:9px 14px;border-bottom:1px solid var(--shell-line);text-align:right;font-variant-numeric:tabular-nums;}
+.history-table tr > :first-child {text-align:left;}
+.recent-list {margin-top:20px;}
+.market-list li {grid-template-columns:minmax(0,1fr) minmax(90px,auto) 140px;padding:10px 14px;}
+.market-list {background:var(--shell-inset, #eff1fa);}
+.market-list li:nth-child(even) {background:rgba(125,111,190,.08);}
+.market-list li:first-child {border-top:0;}
+.market-list li > div {overflow-wrap:anywhere;}
+.market-list li > strong,.market-list time {text-align:right;white-space:nowrap;}
+@media(max-width:620px){.market-list li{grid-template-columns:minmax(0,1fr) auto;}.market-list time{grid-column:1/-1;text-align:left;}}
 </style>

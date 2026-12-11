@@ -1,5 +1,5 @@
 <template>
-  <section class="insights-board" aria-label="市场核心分析">
+  <section :class="{ 'online-insights': online }" class="insights-board" aria-label="市场核心分析">
     <div class="insight-main">
       <article class="insight-card map-insight">
         <div class="insight-head">
@@ -83,8 +83,7 @@
       <div class="bottom-split-group">
         <article v-if="online" class="insight-card small-insight month-insight">
           <div class="insight-head compact-head"><strong>当前筛选样本覆盖</strong></div>
-          <p class="empty-mini">匹配房源 {{selectedSampleCount}} 套</p>
-          <p class="empty-mini">有房龄 {{selectedAgeCount}} 套 · 有装修 {{selectedRenovationCount}} 套</p>
+          <sample-coverage-radar :rows="selectedSampleRows" />
         </article>
         <article v-else class="insight-card small-insight month-insight">
           <div class="insight-head compact-head">
@@ -167,6 +166,7 @@
 
 <script>
 import * as echarts from 'echarts';
+import SampleCoverageRadar from './SampleCoverageRadar.vue';
 import { houseNumber } from '../api/housing';
 import { buildDistributionBins, buildPriceBinsFD, matchesDistributionBin, rowsWithoutDimension, numericExtent, priceRangeDrift, distributionSelectionRange, distributionRangesOverlap, DISTRIBUTION_BUCKET_COUNT, listingYear, listingMonth, listingDay, renovationLabel, matchesHousing, selectedValues, hasSelection, isMultiKey } from '../utils/housingFilters';
 import { BEIJING_MAP_NAME, loadBeijingMap, listingDistrict, normalizeDistrict, readMapView, resetMapView } from '../utils/beijingMap';
@@ -176,6 +176,7 @@ const norm = normalizeDistrict;
 
 export default {
   name: 'HousingInsightBoard',
+  components: { SampleCoverageRadar },
   props: {
     historical: Boolean,
     online: Boolean,
@@ -206,9 +207,8 @@ export default {
   },
   computed: {
     mapRows() { return this.rowsFor('department'); },
-    selectedSampleCount(){ return this.rowsFor().length; },
-    selectedAgeCount(){ return this.rowsFor().filter(row=>houseNumber(row.age)!==null).length; },
-    selectedRenovationCount(){ return this.rowsFor().filter(row=>String(row.gender || '').trim()).length; },
+    selectedSampleRows(){ return this.rowsFor(); },
+    selectedSampleCount(){ return this.selectedSampleRows.length; },
     globalNames(){
       const names=key=>[...new Set(this.rows.map(r=>String(r[key]||'').trim()).filter(Boolean))];
       return {department:names('department').map(norm).filter(Boolean),type:names('type'),gender:[...new Set(this.rows.map(row=>renovationLabel(row.gender)))],
@@ -1393,5 +1393,15 @@ export default {
 @media (prefers-reduced-motion: no-preference) {
   .price-bar-wrap i {transition:height 300ms ease-out;}
   .percent-track span {transition:width 300ms ease-out,opacity 160ms ease-out;}
+}
+</style>
+
+<style scoped>
+@media (min-width:1151px) {
+  .insights-board.online-insights {
+    grid-template-rows: var(--insight-row)
+      calc(var(--map-extra) - var(--insight-gap))
+      minmax(330px, auto) !important;
+  }
 }
 </style>

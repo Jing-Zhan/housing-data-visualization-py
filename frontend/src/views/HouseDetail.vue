@@ -5,13 +5,32 @@
     <template v-else-if="house">
       <div class="section-card hero-card">
         <router-link class="ui-btn back-link hero-back" :to="backRoute">← 返回房源列表</router-link>
-        <div class="hero-copy"><span class="house-kicker">房源编号 #{{house.id || $route.params.id}}</span><h2>{{house.docHospital||house.department||'房源详情'}}</h2><p>{{house.content||'暂无房源标题或描述'}}</p><div class="tags"><span v-for="(tag,i) in tags" :key="i">{{tag}}</span></div></div>
-        <div class="hero-price"><small>挂牌总价</small><strong>{{displayNumber(house.weight)}}</strong><span>万元</span></div>
+        <div class="hero-copy">
+          <span class="house-kicker">{{listingId ? '链家房源 ' + listingId : '平台房源 #' + (house.id || $route.params.id)}}</span>
+          <h2>{{house.content || house.department || '房源详情'}}</h2>
+          <div class="tags"><span v-for="(tag,i) in tags" :key="i">{{tag}}</span></div>
+        </div>
+        <div class="hero-price">
+          <small>挂牌总价</small><strong>{{withUnit(house.weight,'万元')}}</strong>
+          <small v-if="unitPrice">{{unitPrice}} 元/㎡</small>
+        </div>
       </div>
-      <div class="detail-stats"><div class="section-card"><small>建筑面积</small><strong>{{displayNumber(house.height)}} <em>㎡</em></strong></div><div class="section-card"><small>户型</small><strong>{{house.type||'—'}}</strong></div><div class="section-card"><small>房龄</small><strong>{{displayNumber(house.age)}} <em>年</em></strong></div><div class="section-card"><small>挂牌日期</small><strong>{{house.time||'—'}}</strong></div></div>
+      <div class="detail-stats"><div class="section-card"><small>建筑面积</small><strong>{{displayNumber(house.height)}} <em>㎡</em></strong></div><div class="section-card"><small>户型</small><strong>{{house.type||'—'}}</strong></div><div class="section-card"><small>房龄</small><strong>{{displayNumber(house.age)}} <em>年</em></strong></div><div class="section-card"><small>{{listingId ? '采集日期' : '记录日期'}}</small><strong>{{house.time||'—'}}</strong></div></div>
       <div class="two-col details-bottom">
         <article class="section-card"><div class="card-heading"><h2>房源基本信息</h2></div><dl class="detail-fields"><div v-for="item in details" :key="item.label"><dt>{{item.label}}</dt><dd>{{item.value}}</dd></div></dl></article>
-        <article class="section-card"><div class="card-heading"><h2>描述与来源</h2></div><h3 class="detail-subheading">房源描述</h3><p class="description">{{house.content||'暂无描述'}}</p><h3 class="detail-subheading">原始房源链接</h3><a v-if="safeExternalUrl" :href="safeExternalUrl" class="external-link" target="_blank" rel="noopener noreferrer">查看原始来源 ↗</a><p v-else class="mini-note">暂无有效的外部详情链接</p></article>
+        <article class="section-card source-card">
+          <div class="card-heading lower-heading">
+            <h2>房源原站</h2>
+            <a v-if="safeExternalUrl" :href="safeExternalUrl" class="ui-btn primary" target="_blank" rel="noopener noreferrer">在新标签页打开原站 ↗</a>
+          </div>
+          <details v-if="previewUrl" :key="previewUrl" open class="source-preview">
+            <summary>链家原站预览</summary>
+            <p class="source-help">如果原站拒绝连接或要求验证，请使用上方的「在新标签页打开原站」。</p>
+            <iframe :src="previewUrl" title="链家房源原站预览"
+              sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer"></iframe>
+          </details>
+          <p v-else class="source-help">{{safeExternalUrl ? '可通过原站链接查看该房源。' : '该记录暂无有效的原始房源链接。'}}</p>
+        </article>
       </div>
     </template>
   </section>
@@ -29,12 +48,34 @@ export default {
       delete query.record;
       return { path: this.$route.query.from === 'overview' ? '/' : '/houses', query };
     },
-    safeExternalUrl(){const u=this.house&&this.house.detailUrl;return typeof u==='string'&&/^https?:\/\//i.test(u)?u:'';},
-    details(){const h=this.house||{};return [
-      ['所在区域',h.department],['所属小区',h.docHospital],['装修情况',h.gender],['楼层信息',h.illDuration],
-      ['朝向与权属',h.allergy],['经纪人',h.docName],['建筑面积',this.withUnit(h.height,'㎡')],['挂牌总价',this.withUnit(h.weight,'万元')],
-      ['房龄',this.withUnit(h.age,'年')],['挂牌日期',h.time],['户型',h.type]
-    ].map(([label,value])=>({label,value:value||'—'}));}
+    safeExternalUrl(){
+      try {
+        const url = new URL(this.house.detailUrl);
+        return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
+      } catch (error) {
+        return '';
+      }
+    },
+    previewUrl(){
+      const match = /^https:\/\/bj\.lianjia\.com(\/ershoufang\/\d+\.html)(?:[?#].*)?$/.exec(this.safeExternalUrl);
+      return match ? `https://bj.lianjia.com${match[1]}` : '';
+    },
+    listingId(){
+      return this.previewUrl ? this.previewUrl.match(/(\d+)\.html$/)[1] : '';
+    },
+    unitPrice(){
+      const total = houseNumber(this.house.weight);
+      const area = houseNumber(this.house.height);
+      return total > 0 && area > 0 ? this.displayNumber(Math.round(total * 10000 / area)) : '';
+    },
+    details(){
+      const h = this.house;
+      const community = /^(?:[东西南北]{1,3}\s*)+$/.test(String(h.docHospital || '').trim()) ? '' : h.docHospital;
+      return [
+        ['所在板块', h.department], ['所属小区', community], ['装修情况', h.gender],
+        ['楼层信息', h.illDuration], ['朝向与权属', h.allergy], ['经纪人', h.docName]
+      ].map(([label, value]) => ({ label, value: value || '未披露' }));
+    }
   },
   watch:{'$route.params.id'(){this.load();}},
   created(){this.load();},
@@ -123,7 +164,7 @@ export default {
 .detail-page .detail-stats .section-card{padding:17px 20px}
 .detail-page .detail-stats small{margin-bottom:9px}
 .detail-page .detail-stats strong{font-size:21px}
-.detail-page .details-bottom{gap:16px;align-items:stretch}
+.detail-page .details-bottom{grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:16px;align-items:start}
 .detail-page .details-bottom>.section-card{padding:21px 24px;height:100%;box-sizing:border-box;min-width:0}
 .detail-page .details-bottom .card-heading{margin-bottom:13px}
 .detail-page .lower-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
@@ -160,6 +201,11 @@ export default {
   .detail-page .hero-back{top:14px;right:16px}
   .detail-page .hero-price{padding-top:0}
 }
+ .hero-copy h2{overflow-wrap:anywhere}
+.hero-price small:last-child{margin-top:4px}
+.source-help{color:var(--shell-muted);font-size:13px;line-height:1.6}
+.source-preview summary{cursor:pointer;color:var(--shell-text);}
+.source-card iframe{display:block;width:100%;height:clamp(400px,70vh,820px);border:1px solid var(--shell-line);border-radius:8px;background:#fff}
 </style>
 
 <style>

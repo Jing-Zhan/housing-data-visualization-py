@@ -80,9 +80,10 @@
         </div>
         <aside class="region-side">
           <div class="selected-details">
-            <span class="small-label">{{ selected ? '当前选中区县' : '区域概览' }}</span>
+            <span class="small-label">{{ selected ? '当前选中区域' : '区域概览' }}</span>
             <h3>{{ selected || '点击地图中的区县' }}</h3>
             <template v-if="selected">
+              <p v-if="selectedDistrict !== selected" class="mini-note">{{selectedDistrict ? '所属行政区：' + selectedDistrict : '暂无已确认的行政区归属'}}</p>
               <div class="detail-line"><span>房源数量</span><strong>{{ selectedGroup ? selectedGroup.count : 0 }} 套</strong></div>
               <div class="detail-line"><span>平均总价</span><strong>{{ selectedGroup && selectedGroup.count ? selectedGroup.avgWeight.toFixed(1)+' 万元' : '—' }}</strong></div>
               <div class="detail-line"><span>平均建筑面积</span><strong>{{ selectedGroup && selectedGroup.count ? selectedGroup.avgHeight.toFixed(1)+' ㎡' : '—' }}</strong></div>
@@ -93,7 +94,7 @@
           </div>
           <h3 class="rank-head">{{ metricLabel }}排行</h3>
           <div class="ranking-scroll">
-            <button v-for="(r,i) in rankings" :key="r.name" type="button" class="rank-line" :class="{active:selectedValues(filters,'department').includes(r.name)}" @click="selectDistrict(r.name)">
+            <button v-for="(r,i) in rankings" :key="r.name" type="button" class="rank-line" :class="{active:regionSelection.includes(r.name)}" @click="selectDistrict(r.name)">
               <span class="rank-name">{{ i+1 }}. {{ r.name }}</span>
               <span class="rank-track"><span :style="{width:(r.value/maxValue*100)+'%'}"></span></span>
               <strong>{{ readable(r.value) }}</strong>
@@ -110,9 +111,9 @@
 <script>
 import * as echarts from 'echarts';
 import { getChartRows, houseNumber } from '../api/housing';
-import { BLANK_FILTERS, filterDefinitions, normalizedQuery, matchesHousing, serializeFilters, filtersEqual, cloneFilters, isMultiKey, selectedValues, hasSelection, toggleSelection, filterLabel,
+import { BLANK_FILTERS, filterDefinitions, normalizedQuery, serializeFilters, filtersEqual, cloneFilters, isMultiKey, selectedValues, hasSelection, toggleSelection, filterLabel,
   housingFacetOptions, rowsWithoutDimension } from '../utils/housingFilters';
-import { BEIJING_MAP_NAME, loadBeijingMap, normalizeDistrict, readMapView, resetMapView } from '../utils/beijingMap';
+import { BEIJING_MAP_NAME, loadBeijingMap, listingDistrict, normalizeDistrict, readMapView, resetMapView } from '../utils/beijingMap';
 
 const MAP_NAME = BEIJING_MAP_NAME;
 const normalize = normalizeDistrict;
@@ -130,47 +131,49 @@ export default {
   },
   computed: {
     metricLabel(){return this.metric==='count'?'房源数量':'平均总价';},
-    filteredRows(){return this.rows.filter(row=>matchesHousing(row,this.filters));},
+    mapDistricts(){
+      return new Set((this.mapGeo ? this.mapGeo.features : []).map(feature=>normalize(feature.properties.name)));
+    },
+    regionSelection(){return selectedValues(this.filters,'department').map(normalize);},
+    filteredRows(){
+      return rowsWithoutDimension(this.rows,this.filters,'department').filter(row =>
+        !this.regionSelection.length || this.regionSelection.includes(normalize(row.department)) ||
+        this.regionSelection.includes(listingDistrict(row.department)));
+    },
     activeFilterCount(){return Object.keys(BLANK_FILTERS).filter(key=>hasSelection(this.filters,key)).length;},
     averagePrice(){
       const numbers=this.filteredRows.map(row=>houseNumber(row.weight)).filter(v=>v!==null);
       return numbers.length?(numbers.reduce((a,b)=>a+b,0)/numbers.length).toFixed(1):'—';
     },
     groups(){
-      // District's own active filter is a highlight, not a filter of the map data.
-      const rows=rowsWithoutDimension(this.rows,this.filters,'department');
-      const map=new Map();
-      this.rows.forEach(row=>{
-        const name=normalize(row.department);
-        if(name&&!map.has(name))map.set(name,{name,count:0,sumWeight:0,nWeight:0,sumHeight:0,nHeight:0});
-      });
-      rows.forEach(row=>{
-        const name=normalize(row.department);
-        if(!name)return;
-        if(!map.has(name))map.set(name,{name,count:0,sumWeight:0,nWeight:0,sumHeight:0,nHeight:0});
-        const group=map.get(name);
-        group.count++;
-        const price=houseNumber(row.weight),area=houseNumber(row.height);
-        if(price!==null){group.sumWeight+=price;group.nWeight++;}
-        if(area!==null){group.sumHeight+=area;group.nHeight++;}
-      });
-      return [...map.values()].map(g=>({
-        name:g.name,count:g.count,
-        avgWeight:g.nWeight?g.sumWeight/g.nWeight:0,
-        avgHeight:g.nHeight?g.sumHeight/g.nHeight:0
-      }));
+      return this.groupRows(rowsWithoutDimension(this.rows,this.filters,'department'), row=>normalize(row.department));
+    },
+    districtGroups(){
+      return this.groupRows(this.filteredRows,row=>listingDistrict(row.department))
+        .filter(group=>this.mapDistricts.has(group.name));
+    },
+    selectedDistrict(){
+      const district=listingDistrict(this.selected);
+      return this.mapDistricts.has(district) ? district : '';
     },
     total(){return this.filteredRows.length;},
-    covered(){return new Set(this.filteredRows.map(row=>normalize(row.department)).filter(Boolean)).size;},
+    covered(){return this.districtGroups.length;},
     rankings(){
       return this.groups.map(g=>({...g,value:this.metric==='count'?g.count:g.avgWeight}))
         .filter(g=>g.count>0)
         .sort((a,b)=>b.value-a.value||a.name.localeCompare(b.name,'zh-CN'));
     },
     maxValue(){return Math.max(1,...this.rankings.map(g=>g.value));},
-    selectedGroup(){return this.groups.find(g=>g.name===this.selected);},
+    selectedGroup(){
+      const groups=this.selectedDistrict===this.selected ? this.districtGroups : this.groups;
+      return groups.find(g=>g.name===normalize(this.selected));
+    },
     housesRoute(){
-      const query=this.activeQuery();
+      const selection=normalize(this.selected);
+      const departments=[...new Set(this.filteredRows
+        .filter(row=>normalize(row.department)===selection || listingDistrict(row.department)===selection)
+        .map(row=>row.department).filter(Boolean))];
+      const query=serializeFilters({...this.filters,department:departments.length ? departments : [selection]});
       
       return {path:'/houses',query};
     }
@@ -184,10 +187,12 @@ export default {
       this.selected=selectedValues(next,'department')[0]||'';
     }},
     filters:{deep:true,handler(value){
-      this.selected=selectedValues(value,'department')[0]||'';
+      const names=selectedValues(value,'department');
+      if(!names.includes(this.selected))this.selected=names[0]||'';
+      this.$nextTick(this.updateMap);
       this.syncRoute();
     }},
-    groups:{handler(){this.$nextTick(this.updateMap);}},
+    districtGroups(){this.$nextTick(this.updateMap);},
     metric(){this.$nextTick(this.updateMap);}
   },
   mounted(){
@@ -209,6 +214,25 @@ export default {
     if(this.mapChart){this.mapChart.dispose();this.mapChart=null;}
   },
   methods: {
+    groupRows(rows,key){
+      const map=new Map();
+      rows.forEach(row=>{
+        const name=key(row);
+        if(!name)return;
+        if(!map.has(name))map.set(name,{name,count:0,sumWeight:0,nWeight:0,sumHeight:0,nHeight:0});
+        const group=map.get(name);
+        group.count++;
+        const price=houseNumber(row.weight),area=houseNumber(row.height);
+        if(price!==null){group.sumWeight+=price;group.nWeight++;}
+        if(area!==null){group.sumHeight+=area;group.nHeight++;}
+      });
+      return [...map.values()].map(g=>({
+        name:g.name,count:g.count,
+        avgWeight:g.nWeight?g.sumWeight/g.nWeight:0,
+        avgHeight:g.nHeight?g.sumHeight/g.nHeight:0
+      }));
+    },
+
     readable(value){return this.metric==='count'?`${Math.round(value)} 套`:`${value.toFixed(1)} 万`;},
     activeQuery(){
       return serializeFilters(this.filters);
@@ -284,12 +308,13 @@ export default {
       }
       const dark = document.documentElement.getAttribute('data-theme') === 'dark';
       const text = dark ? '#dbe2f5' : '#46516b';
-      const lookup = new Map(this.groups.map(g => [g.name,g]));
+      const lookup = new Map(this.districtGroups.map(g => [g.name,g]))
+      const selectedDistricts = new Set(this.regionSelection.map(listingDistrict));;
       const mapData = this.mapGeo.features.map(feature => {
         const name = feature.properties && feature.properties.name;
         const group = lookup.get(normalize(name));
         return {name, value: group && group.count ? (this.metric === 'count' ? group.count : group.avgWeight) : null,
-          itemStyle: selectedValues(this.filters,'department').includes(normalize(name)) ? {borderColor:'#f2b35e',borderWidth:2.8,shadowBlur:11,shadowColor:'#d3a0ff66'} : undefined};
+          itemStyle: selectedDistricts.has(normalize(name)) ? {borderColor:'#f2b35e',borderWidth:2.8,shadowBlur:11,shadowColor:'#d3a0ff66'} : undefined};
       });
       const present = mapData.filter(d => d.value !== null).map(d => d.value);
       const min = present.length ? Math.min(...present) : 0;

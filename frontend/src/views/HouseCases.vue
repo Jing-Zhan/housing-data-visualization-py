@@ -310,9 +310,9 @@ td a{color:#7165dc;text-decoration:none}
 /* 房源明细：九个筛选项固定为前五后四，两行紧凑排列。 */
 .filter-panel .search-grid {
   display: grid !important;
-  grid-template-columns: repeat(5, minmax(0, 180px)) !important;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
   gap: 12px 14px !important;
-  max-width: 956px;
+  max-width: 100%;
   align-items: start !important;
   justify-content: start !important;
 }

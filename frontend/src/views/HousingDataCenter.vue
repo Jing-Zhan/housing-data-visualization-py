@@ -13,14 +13,14 @@
         <div class="table-wrapper"><table class="data-table"><thead><tr><th>名称</th><th>标识</th><th>配置状态</th></tr></thead><tbody>
           <tr v-for="s in sources" :key="s.key"><td>{{s.label}}</td><td>{{s.key}}</td><td>{{s.key===sourceKey?'当前适配器':'可配置'}}</td></tr><tr v-if="!sources.length"><td colspan="3">暂无适配器信息</td></tr>
         </tbody></table></div>
-        <div class="action-row"><button class="ui-btn" :disabled="working" @click="refreshData">触发采集并入库</button><button class="ui-btn" :disabled="working" @click="exportData">导出 CSV</button></div>
+        <div class="action-row"><button class="ui-btn" :disabled="working||loading" @click="refreshData">触发采集并入库</button><button class="ui-btn" :disabled="working||loading" @click="exportData">导出 CSV</button></div>
         <p class="mini-note">采集操作将更新数据库并生成新版本，请确认后执行。</p>
       </article>
       <article class="section-card"><div class="card-heading"><h2>文件导入 MySQL</h2></div>
         <label class="field-stack"><span>选择 CSV / Excel</span><input ref="fileInput" type="file" accept=".csv,.xlsx,.xls" @change="fileChanged"></label>
         <div v-if="file" class="selected-file"><span :title="file.name">📄 {{file.name}} <small>({{(file.size/1024).toFixed(1)}} KB)</small></span><button type="button" class="file-remove" aria-label="移除已选文件" @click="removeFile">×</button></div>
         <p class="mini-note">支持单个 CSV / Excel 文件；导入时自动去重并保存版本。</p>
-        <div class="action-row"><button class="ui-btn primary" :disabled="!file||working" @click="upload">{{working?'处理中…':'确认导入数据库'}}</button></div>
+        <div class="action-row"><button class="ui-btn primary" :disabled="!file||working||loading" @click="upload">{{working?'处理中…':'确认导入数据库'}}</button></div>
         <div v-if="importInfo" class="import-stats"><div>解析 <strong>{{fmt(importInfo.parsed)}}</strong></div><div>新增 <strong>{{fmt(importInfo.inserted)}}</strong></div><div>重复 <strong>{{fmt(importInfo.skipped)}}</strong></div><div>异常 <strong>{{fmt(importInfo.invalid)}}</strong></div></div>
       </article>
     </div>
@@ -48,7 +48,7 @@
     </article>
     <article class="section-card content-row"><div class="card-heading"><h2>数据版本与快照恢复</h2></div>
       <div class="table-wrapper"><table class="data-table"><thead><tr><th>版本 ID</th><th>创建时间</th><th>操作类型</th><th>说明</th><th>恢复</th></tr></thead><tbody>
-        <tr v-for="v in versions" :key="v.id"><td>#{{v.id}}</td><td>{{v.created_at||'—'}}</td><td>{{v.action||'—'}}</td><td>{{v.description||'—'}}</td><td><button class="ui-btn" :disabled="working" @click="restore(v)">恢复到此版本</button></td></tr>
+        <tr v-for="v in versions" :key="v.id"><td>#{{v.id}}</td><td>{{v.created_at||'—'}}</td><td>{{v.action||'—'}}</td><td>{{v.description||'—'}}</td><td><button class="ui-btn" :disabled="working||loading" @click="restore(v)">恢复到此版本</button></td></tr>
         <tr v-if="!versions.length"><td colspan="5">{{versionsLoaded?'暂无历史版本':'未获取版本记录'}}</td></tr>
       </tbody></table></div>
       <div class="action-row pagination-row"><span class="mini-note">共 {{versionTotal}} 条 · 第 {{versionPage}} 页</span><button class="ui-btn" :disabled="working||versionOffset===0" @click="changePage(-1)">上一页</button><button class="ui-btn" :disabled="working||versionOffset+versionLimit>=versionTotal" @click="changePage(1)">下一页</button></div>
@@ -60,9 +60,17 @@
 import axios from 'axios';
 import {getSystemHealth, getDashboardCases, getDatabaseHealth, getSourceStatuses, getVersions, setSourceEnabled, restoreVersion, apiError} from '../api/operations';
 const data = response => { const body=response.data||{}; if(body.code!==200)throw new Error(body.message||'接口错误');return body.data||{};};
+const STATE_TTL = 60 * 1000;
+const cachedFields = ['summary', 'sources', 'sourceKey', 'currentSourceLabel', 'dbHealth',
+  'systemHealth', 'dashboardCases', 'sourceStatuses', 'versions', 'versionTotal',
+  'versionOffset', 'versionsLoaded', 'errors'];
+let cachedState = null;
+let checkedAt = 0;
+let newestRead = 0;
+
 export default {
   name:'HousingDataCenter',
-  data(){return {summary:{total:null,domain:''},sources:[],sourceKey:'',currentSourceLabel:'—',dbHealth:null,systemHealth:null,dashboardCases:null,sourceStatuses:[],versions:[],versionTotal:0,versionOffset:0,versionLimit:10,versionsLoaded:false,errors:[],loading:false,working:false,file:null,importInfo:null,feedback:'',feedbackError:false};},
+  data(){return {summary:{total:null,domain:''},sources:[],sourceKey:'',currentSourceLabel:'—',dbHealth:null,systemHealth:null,dashboardCases:null,sourceStatuses:[],versions:[],versionTotal:0,versionOffset:0,versionLimit:10,versionsLoaded:false,errors:[],loading:false,working:false,file:null,importInfo:null,feedback:'',feedbackError:false,...cachedState};},
   computed:{
     versionPage(){return Math.floor(this.versionOffset/this.versionLimit)+1;},
     readSourceValue(){return (this.dbHealth&&this.dbHealth.readSource)||'';},
@@ -73,12 +81,17 @@ export default {
       return '健康接口暂未返回读取来源，无法判断页面数字取自数据库还是适配器。';
     }
   },
-  mounted(){this.loadAll();},
+  mounted(){if(!cachedState || Date.now()-checkedAt>=STATE_TTL)this.loadAll();},
   methods:{
     fmt(n){return n===null||n===undefined?'—':Number(n).toLocaleString('zh-CN');},
     notify(msg,error=false){this.feedback=msg;this.feedbackError=error;},
     async loadAll(){
-      this.loading=true;this.errors=[];
+      if(this.loading)return;
+      const request = ++newestRead;
+      checkedAt=0;
+      this.loading=true;
+      this.errors=[];
+
       const jobs=[['数据摘要',()=>axios.get('/api/data/summary').then(data)],['适配器',()=>axios.get('/api/data/sources').then(data)],['MySQL 健康',getDatabaseHealth],['运行状态',getSourceStatuses],['系统健康',getSystemHealth],['大屏简表',()=>getDashboardCases({limit:5})]];
       const results=await Promise.allSettled(jobs.map(x=>x[1]()));
       results.forEach((r,i)=>{if(r.status==='rejected'){this.errors.push(jobs[i][0]+'：'+apiError(r.reason));return;}
@@ -90,10 +103,18 @@ export default {
         if(i===4)this.systemHealth=d;
         if(i===5)this.dashboardCases=d;
       });
-      await this.loadVersions();this.loading=false;
+      await this.loadVersions();
+      if(request===newestRead){
+        checkedAt=Date.now();
+        this.cacheState();
+      }
+      this.loading=false;
+    },
+    cacheState(){
+      cachedState=Object.fromEntries(cachedFields.map(key=>[key,this[key]]));
     },
     async loadVersions(){try{const d=await getVersions({limit:this.versionLimit,offset:this.versionOffset});this.versions=Array.isArray(d.items)?d.items:[];this.versionTotal=Number(d.total)||0;this.versionsLoaded=true;}catch(e){this.versions=[];this.versionsLoaded=false;this.errors.push('版本列表：'+apiError(e));}},
-    async changePage(dir){const n=this.versionOffset+dir*this.versionLimit;if(n<0||n>=this.versionTotal)return;this.versionOffset=n;await this.loadVersions();},
+    async changePage(dir){const n=this.versionOffset+dir*this.versionLimit;if(n<0||n>=this.versionTotal)return;this.versionOffset=n;await this.loadVersions();if(!this.loading)this.cacheState();},
     fileChanged(e){this.file=e.target.files&&e.target.files[0]||null;this.importInfo=null;},
     removeFile(){this.file=null;this.importInfo=null;if(this.$refs.fileInput)this.$refs.fileInput.value='';},
     async confirmAction(message,title='确认操作',danger=false){
@@ -101,13 +122,13 @@ export default {
       catch(e){return false;}
     },
     async upload(){if(!this.file)return;if(!await this.confirmAction('确定将 '+this.file.name+' 导入 MySQL 吗？后端会执行去重并生成版本记录。','确认文件导入'))return;
-      this.working=true;this.importInfo=null;try{const form=new FormData();form.append('file',this.file);const d=await axios.post('/api/data/import',form,{timeout:90000}).then(data);this.importInfo=d;this.versionOffset=0;this.notify(`导入完成：解析 ${d.parsed||0} 条，新增 ${d.inserted||0} 条，重复 ${d.skipped||0} 条，异常 ${d.invalid||0} 条`);await this.loadAll();}catch(e){this.notify('导入失败：'+apiError(e),true);}finally{this.working=false;}},
+      this.working=true;checkedAt=0;++newestRead;this.importInfo=null;try{const form=new FormData();form.append('file',this.file);const d=await axios.post('/api/data/import',form,{timeout:90000}).then(data);this.importInfo=d;this.versionOffset=0;this.notify(`导入完成：解析 ${d.parsed||0} 条，新增 ${d.inserted||0} 条，重复 ${d.skipped||0} 条，异常 ${d.invalid||0} 条`);await this.loadAll();}catch(e){this.notify('导入失败：'+apiError(e),true);}finally{this.working=false;}},
     async refreshData(){if(!await this.confirmAction('确认执行数据采集并入库？后端将写入 MySQL 并刷新缓存。','确认采集',true))return;
-      this.working=true;try{const d=await axios.post('/api/data/refresh',{}, {timeout:90000}).then(data);this.notify(`采集完成：抓取 ${d.total||0} 条，新增 ${d.inserted||0}，跳过 ${d.skipped||0}，库内总数 ${d.dbTotal===null||d.dbTotal===undefined?'未知':d.dbTotal}`);this.versionOffset=0;await this.loadAll();}catch(e){this.notify('采集失败：'+apiError(e),true);}finally{this.working=false;}},
+      this.working=true;checkedAt=0;++newestRead;try{const d=await axios.post('/api/data/refresh',{}, {timeout:90000}).then(data);this.notify(`采集完成：抓取 ${d.total||0} 条，新增 ${d.inserted||0}，跳过 ${d.skipped||0}，库内总数 ${d.dbTotal===null||d.dbTotal===undefined?'未知':d.dbTotal}`);this.versionOffset=0;await this.loadAll();}catch(e){this.notify('采集失败：'+apiError(e),true);}finally{this.working=false;}},
     exportData(){window.location.assign('/api/data/export');},
-    async toggleSource(s){const enabled=!(s.enabled===1||s.enabled===true);if(!await this.confirmAction(`确定${enabled?'启用':'停用'}数据源 ${s.code}？`,'确认数据源操作',true))return;this.working=true;try{await setSourceEnabled(s.code,enabled);this.notify(`数据源 ${s.code} 已${enabled?'启用':'停用'}（不改变运行中的采集适配器配置）`);await this.loadAll();}catch(e){this.notify('状态修改失败：'+apiError(e),true);}finally{this.working=false;}},
+    async toggleSource(s){const enabled=!(s.enabled===1||s.enabled===true);if(!await this.confirmAction(`确定${enabled?'启用':'停用'}数据源 ${s.code}？`,'确认数据源操作',true))return;this.working=true;checkedAt=0;++newestRead;try{await setSourceEnabled(s.code,enabled);this.notify(`数据源 ${s.code} 已${enabled?'启用':'停用'}（不改变运行中的采集适配器配置）`);await this.loadAll();}catch(e){this.notify('状态修改失败：'+apiError(e),true);}finally{this.working=false;}},
     async restore(v){if(!await this.confirmAction(`高风险操作：确定恢复到版本 #${v.id}（${v.created_at||''}）吗？当前房源数据可能被覆盖。请先备份重要数据。`,'确认恢复历史版本',true))return;
-      this.working=true;try{const d=await restoreVersion(v.id);this.notify(`版本 #${v.id} 恢复成功，恢复记录数：${d.restored===undefined?'未知':d.restored}`);this.versionOffset=0;await this.loadAll();}catch(e){this.notify('版本恢复失败：'+apiError(e),true);}finally{this.working=false;}}
+      this.working=true;checkedAt=0;++newestRead;try{const d=await restoreVersion(v.id);this.notify(`版本 #${v.id} 恢复成功，恢复记录数：${d.restored===undefined?'未知':d.restored}`);this.versionOffset=0;await this.loadAll();}catch(e){this.notify('版本恢复失败：'+apiError(e),true);}finally{this.working=false;}}
   }
 };
 </script>
