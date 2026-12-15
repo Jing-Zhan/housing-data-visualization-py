@@ -18,6 +18,7 @@ from backend.config import Config  # noqa: E402
 from backend.domain.profile import DomainProfile  # noqa: E402
 from backend.repo.case_repo import CaseRepository  # noqa: E402
 from backend.repo.source_repo import SourceRepository  # noqa: E402
+from backend.services.data_service import historical_count  # noqa: E402
 
 
 def main() -> int:
@@ -38,6 +39,12 @@ def main() -> int:
     print(f"解析完成：{len(rows)} 条")
     for error in getattr(adapter, "errors", []):
         print(f"校验提示：{error['message']}")
+
+    historical = historical_count(rows)
+    if historical:
+        print(f"拒绝导入：这是历史成交数据（{historical} 条），和历史挂牌的口径不同。")
+        print("请在市场总览顶部切到「2017 历史成交」查看，那份数据直接读 data/kaggle_beijing_2017.csv。")
+        return 1
 
     repo = CaseRepository(Config.DB_CONFIG)
     source_repo = SourceRepository(Config.DB_CONFIG)

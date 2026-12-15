@@ -17,7 +17,7 @@ from backend.adapters.registry import ADAPTERS
 from backend.repo.case_repo import CaseRepository
 from backend.repo.source_repo import SourceRepository
 from backend.runtime import get_adapter, get_profile, get_rows, refresh_rows
-from backend.services.data_service import aggregate_rows, filter_rows
+from backend.services.data_service import aggregate_rows, filter_rows, historical_count
 
 bp = Blueprint("data", __name__, url_prefix="/api/data")
 
@@ -181,6 +181,15 @@ def import_file():
         return jsonify({"code": 400, "message": f"文件解析失败：{exc}", "data": None}), 400
     finally:
         Path(temp_path).unlink(missing_ok=True)
+
+    historical = historical_count(rows)
+    if historical:
+        return jsonify({
+            "code": 409,
+            "message": f"这是历史成交数据（{historical} 条），不能导入在线挂牌表；"
+                       "请在市场总览顶部切到「2017 历史成交」查看，它读本地 CSV",
+            "data": None,
+        }), 409
 
     case_repo = CaseRepository(app.config["DB_CONFIG"])
     if not case_repo.ping():

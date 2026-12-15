@@ -109,6 +109,16 @@ def collect_once(
     }
 
 
+def historical_count(rows: List[Dict[str, Any]]) -> int:
+    """数出其中的历史成交记录。
+
+    历史成交的详情链接落在 ``/chengjiao/`` 下，在线挂牌在 ``/ershoufang/`` 下。
+    两类数据的口径不同（成交价 vs 挂牌价、成交日期 vs 挂牌日期），
+    混进 ``cases`` 会让大屏把它们当成同一批挂牌样本。
+    """
+    return sum(1 for row in rows if "/chengjiao/" in str(row.get("detailUrl") or ""))
+
+
 def filter_rows(rows, department=None, type=None, gender=None, time=None):
     """按区域/户型/装修/挂牌日期过滤数据行（FR-10/FR-11）。
 
