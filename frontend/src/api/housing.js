@@ -39,17 +39,19 @@ export function houseNumber(value) {
   const n = Number(String(value).replace(/[,\s㎡万]/g,''));
   return Number.isFinite(n) ? n : null;
 }
-export async function getChartRows(revision, dataset) {
+export async function getChartRows(revision, dataset, refresh = false) {
   try {
     const response = await client.get('/dashboard/snapshot', {
-      params: dataset ? {dataset} : {},
-      headers: revision ? {'If-None-Match': '"' + revision + '"'} : {},
+      params: { ...(dataset ? {dataset} : {}), ...(refresh ? {refresh: 1} : {}) },
+      // 强制重读数据库时不能带 If-None-Match，否则后端会直接回 304
+      headers: (!refresh && revision) ? {'If-None-Match': '"' + revision + '"'} : {},
       validateStatus: status => status === 200 || status === 304
     });
     if (response.status === 304) return null;
     const data = unwrap(response);
     if (!Array.isArray(data.items)) throw new Error('房源快照数据格式错误');
-    return {rows: Object.freeze(data.items), total: data.total, complete: data.complete, source: data.source, activity: data.activity};
+    return {rows: Object.freeze(data.items), total: data.total, complete: data.complete,
+      source: data.source, activity: data.activity, collector: data.collector};
   } catch (e) { throw friendly(e); }
 }
 
