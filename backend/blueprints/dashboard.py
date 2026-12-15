@@ -13,8 +13,9 @@ from backend.config import PROJECT_DIR
 from backend.repo.market_history import load_market_history
 from backend.repo.case_repo import CaseRepository
 from backend.services.market_activity import online_activity
-from backend.runtime import get_profile, get_rows, get_snapshot, history_snapshot
+from backend.runtime import get_profile, get_rows, get_snapshot, history_snapshot, refresh_rows
 from backend.services import chart_service, kpi_service
+from backend.services.scheduler_service import status as scheduler_status
 
 bp = Blueprint("dashboard", __name__, url_prefix="/api/dashboard")
 
@@ -73,6 +74,8 @@ def snapshot():
         except AdapterConfigError as exc:
             return jsonify({"code": 503, "message": str(exc), "data": None}), 503
     else:
+        if request.args.get("refresh") == "1":
+            refresh_rows(current_app)      # 页面点"重新读取"：绕过内存快照，重读数据库
         rows, source = get_snapshot(current_app)
     revision = source["revision"]
     if request.if_none_match.contains_weak(revision):
@@ -99,6 +102,7 @@ def snapshot():
             "complete": len(rows) <= 5000,
             "source": source,
             "activity": activity,
+            "collector": scheduler_status(current_app),
         },
     })
     response.set_etag(revision)

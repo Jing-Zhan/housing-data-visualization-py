@@ -7,7 +7,7 @@
           <option value="online">在线挂牌样本</option>
           <option value="historical">2017 历史成交</option>
         </select>
-        <button class="bi-button" type="button" :disabled="loading" @click="load">{{loading?'读取中…':'重新读取'}}</button>
+        <button class="bi-button" type="button" :disabled="loading" @click="reloadFromDb" title="绕过内存快照，重新读一遍数据库">{{loading?'读取中…':'重新读取'}}</button>
       </div>
     </div>
     <section class="dashboard-console bi-panel" aria-label="市场指标和操作">
@@ -148,6 +148,7 @@ export default {
       previewOpen: false,
       source: null,
       activity: null,
+      collector: null,
       dataset: 'online',
       filters: cloneFilters(BLANK_FILTERS),
       brushRanges: {areaBucket:null,ageBucket:null,priceBucket:null},
@@ -165,7 +166,14 @@ export default {
       if (this.source.kind === 'db') {
         const checked = new Date(this.source.loadedAt).toLocaleTimeString('zh-CN');
         const origin = this.source.recordKind === 'online_listings' ? '链家北京公开挂牌第一页 · 累计采集 '+this.total+' 套' : '本地数据库';
-        return `${origin} · 每 30 秒检查更新 · 当前快照读取于 ${checked}`;
+        // 采集周期与"页面轮询"是两件事，原来写在一句里会让人以为数据每 30 秒就新一次
+        const s = this.collector;
+        const collect = s && s.enabled
+          ? (s.running
+              ? `自动采集每 ${this.periodLabel(s.intervalSeconds)}一次（下次 ${this.clock(s.nextRunAt)}）`
+              : '自动采集未启动')
+          : '自动采集已关闭';
+        return `${origin} · ${collect} · 快照读取于 ${checked} · 页面每 30 秒检查是否有新数据`;
       }
       return this.source.label;
     },
@@ -255,6 +263,17 @@ export default {
   },
   methods: {
     isMultiKey,selectedValues,filterLabel,
+    periodLabel(seconds){
+      if(!seconds) return '—';
+      if(seconds % 3600 === 0) return (seconds/3600)+' 小时';
+      if(seconds % 60 === 0) return (seconds/60)+' 分钟';
+      return seconds+' 秒';
+    },
+    clock(value){
+      if(!value) return '—';
+      const date=new Date(value);
+      return Number.isNaN(date.getTime()) ? '—' : date.toLocaleTimeString('zh-CN');
+    },
     setDraftChoice(key,value){
       this.draftFilters=toggleSelection(this.draftFilters,key,value);
     },
@@ -343,14 +362,15 @@ export default {
       return this.load();
     },
     load() { return this.loadSnapshot(false); },
-    async loadSnapshot(background) {
+    reloadFromDb() { return this.loadSnapshot(false, true); },
+    async loadSnapshot(background, refresh = false) {
       if (this.loading) return;
       this.loading = true;
       this.refreshError = '';
       if (!background) this.error = '';
       const id = this.requestId = (this.requestId || 0) + 1;
       try {
-        const res = await getChartRows(this.source?.revision,this.dataset==='historical'?this.dataset:undefined);
+        const res = await getChartRows(this.source?.revision, this.dataset==='historical'?this.dataset:undefined, refresh);
         if (id === this.requestId && res && res.source.revision !== this.source?.revision) {
           this.rows = res.rows;
           this.total = res.total;
@@ -358,6 +378,7 @@ export default {
           const previousKind = this.source?.recordKind;
           this.source = res.source;
           this.activity = res.activity;
+          this.collector = res.collector || this.collector;
           if (!background && previousKind !== res.source.recordKind) {
             const next = this.reconcileSourceFilters(this.filters);
             if (next !== this.filters) {
@@ -366,6 +387,8 @@ export default {
               this.draftFilters = cloneFilters(next);
             }
           }
+        } else if (id === this.requestId && res?.collector) {
+          this.collector = res.collector;
         }
       } catch (e) {
         if (id === this.requestId) {
